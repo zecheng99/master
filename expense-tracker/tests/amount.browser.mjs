@@ -52,7 +52,7 @@ try {
     const trip = (await page.evaluate(() => getTrips()))[0];
     assert.equal(trip.records[0].amount, 300);
     assert.equal(trip.records[0].currency, 'JPY');
-    assert.match(await page.locator('.trip-header .trip-total').innerText(), /15.00/);
+    assert.equal(await page.locator('.trip-summary-total .amount').innerText(), '¥15.00');
     await page.locator('[data-cat="餐饮"]').click();
     await page.locator('#travel-amount').fill('20/0');
     assert.equal(await page.locator('#travel-submit-btn').isEnabled(), false);

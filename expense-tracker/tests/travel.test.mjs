@@ -30,8 +30,14 @@ test('trip-wide settlement rates recompute records and totals consistently', () 
   assert.equal(Travel.totals({ records: [] }).cny, 0);
 });
 
+test('ignored expenses do not affect totals or require conversion, while pending expenses still count', () => {
+  const records = [{ ...record(100), pending: true }, { ...record(2000, 'JPY'), ignored: true }];
+  assert.deepEqual(plain(Travel.totals({ records })), { byCurrency: { CNY: 100 }, cny: 100, missing: [], complete: true });
+});
+
 test('new CSV round-trips currencies, rates, quotes, newlines and pending flags', () => {
-  const trip = { rates: { JPY: .05 }, records: [{ ...record(2000, 'JPY'), note: '寿司,"很好吃"\n第二行', pending: true }, { ...record(100), id: 2 }] };
+  const trip = { rates: { JPY: .05 }, records: [{ ...record(2000, 'JPY'), note: '寿司,"很好吃"\n第二行', pending: true },
+    { ...record(100), id: 2, category: '出行', subcategory: '当地交通', ignored: true }] };
   const imported = Travel.readCSV(Travel.buildCSV(trip));
   assert.equal(imported.skipped, 0);
   assert.equal(imported.records.length, 2);
@@ -39,14 +45,18 @@ test('new CSV round-trips currencies, rates, quotes, newlines and pending flags'
   assert.equal(imported.records[0].pending, true);
   assert.equal(imported.records[0].currency, 'JPY');
   assert.equal(imported.records[1].currency, 'CNY');
+  assert.equal(imported.records[1].subcategory, '当地交通');
+  assert.equal(imported.records[1].ignored, true);
   assert.deepEqual(plain(imported.rates), { JPY: .05 });
-  assert.equal(Travel.totals({ records: imported.records, rates: imported.rates }).cny, 200);
+  assert.equal(Travel.totals({ records: imported.records, rates: imported.rates }).cny, 100);
 });
 
 test('old CSV defaults to CNY and new CSV preserves missing rates', () => {
   const old = Travel.readCSV('\uFEFF日期,类别,金额,备注,待确认\r\n2026-11-08,住宿,100,酒店,1\r\n');
   assert.equal(old.records[0].currency, 'CNY');
   assert.equal(old.records[0].pending, true);
+  assert.equal(old.records[0].ignored, false);
+  assert.equal(old.records[0].subcategory, '');
   const trip = { records: [record(100, 'JPY')] };
   const result = Travel.readCSV(Travel.buildCSV(trip));
   assert.deepEqual(plain(result.rates), {});

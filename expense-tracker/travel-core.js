@@ -28,6 +28,7 @@
     const byCurrency = {}, missing = new Set();
     let totalCents = 0;
     for (const record of trip.records) {
+      if (record.ignored) continue;
       const code = currency(record);
       byCurrency[code] = (byCurrency[code] || 0) + record.amount;
       const value = converted(trip, record);
@@ -57,11 +58,11 @@
   }
   const csvCell = value => /[",\r\n]/.test(String(value)) ? '"' + String(value).replace(/"/g, '""') + '"' : String(value);
   function buildCSV(trip) {
-    const rows = [['日期', '类别', '金额', '备注', '待确认', '币种', '汇率（1原币兑人民币）', '折合人民币']];
+    const rows = [['日期', '类别', '金额', '备注', '待确认', '币种', '汇率（1原币兑人民币）', '折合人民币', '子类别', '忽略']];
     for (const record of [...trip.records].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)) {
       const code = currency(record), multiplier = rate(trip, code), value = converted(trip, record);
       rows.push([record.date, record.category, record.amount, record.note || '', record.pending ? '1' : '', code,
-        validRate(multiplier) ? multiplier : '', value === null ? '' : value.toFixed(2)]);
+        validRate(multiplier) ? multiplier : '', value === null ? '' : value.toFixed(2), record.subcategory || '', record.ignored ? '1' : '']);
     }
     return rows.map(row => row.map(csvCell).join(',')).join('\n') + '\n';
   }
@@ -84,10 +85,12 @@
         if (rates[code] !== undefined && rates[code] !== multiplier) throw new Error('同一行程的 ' + code + ' 需要使用统一汇率');
         rates[code] = multiplier;
       }
-      records.push({ date: cell('日期'), category: cell('类别'), amount, note: row[index('备注')] || '', pending: cell('待确认') === '1', currency: code });
+      records.push({ date: cell('日期'), category: cell('类别'), subcategory: cell('子类别'), amount, note: row[index('备注')] || '',
+        pending: cell('待确认') === '1', ignored: cell('忽略') === '1', currency: code });
     }
     return { records, rates, skipped };
   }
-  const identity = record => JSON.stringify([record.date, record.category, record.amount, currency(record), record.note || '', !!record.pending]);
+  const identity = record => JSON.stringify([record.date, record.category, record.subcategory || '', record.amount,
+    currency(record), record.note || '', !!record.pending, !!record.ignored]);
   root.SpendexTravel = { currencies, currency, supported, money, rate, validRate, converted, totals, buildCSV, readCSV, identity };
 })(globalThis);

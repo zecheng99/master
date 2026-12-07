@@ -384,16 +384,10 @@ main {
 .travel-cat-grid .cat-btn:nth-child(3n) { border-right: none; }
 .travel-cat-grid .cat-btn:nth-last-child(-n+4) { border-bottom: 1px solid var(--sep); }
 .travel-cat-grid .cat-btn:nth-last-child(-n+3) { border-bottom: none; }
-.trip-header {
-  padding: 16px; border-bottom: 1px solid var(--sep);
-}
-.trip-header h2 { font-size: 18px; font-weight: 700; letter-spacing: -0.3px; }
-.trip-header .trip-total {
-  font-size: 24px; font-weight: 700; color: var(--orange); margin-top: 4px;
-}
-.trip-header .trip-meta {
-  font-size: 13px; color: var(--label2); margin-top: 2px;
-}
+#travel-form-label, #travel-records-label { scroll-margin-top: calc(env(safe-area-inset-top) + 120px); }
+#travel-panel .filter-bar { flex-wrap: wrap; }
+#travel-panel button.cat-breakdown-row { font-family: inherit; color: inherit; text-align: left; }
+#travel-panel button.cat-filter-clear { border: 0; background: none; font-family: inherit; }
 .trip-list-item {
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 16px; border-bottom: 1px solid var(--sep);
@@ -451,8 +445,9 @@ main {
 .subscription-form p { font-size: 12px; line-height: 1.6; margin-top: 12px; color: var(--label2); }
 .subscription-schedule { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 12px; }
 .trip-summary-total {
-  text-align: center; padding: 24px 16px; border-bottom: 1px solid var(--sep);
+  text-align: center; padding: 16px; border-bottom: 1px solid var(--sep);
 }
+.trip-summary-total h2 { font-size: 18px; margin-bottom: 8px; overflow-wrap: anywhere; }
 .trip-summary-total .label {
   font-size: 13px; color: var(--label2); text-transform: uppercase; letter-spacing: 0.05em;
 }
@@ -1089,6 +1084,8 @@ function exportAllCSV() {
 // ── Tab Switch ────────────────────────────────────────────────
 
 function switchTab(tab) {
+  const travelPanel = document.getElementById('travel-panel');
+  if (tab === 'travel' && travelPanel.classList.contains('active')) return;
   if (typeof preserveTravelDraft === 'function') preserveTravelDraft();
   const tabs = ['record', 'history', 'travel', 'subscription'];
   document.querySelectorAll('.tab-btn').forEach((b, i) =>
@@ -1105,8 +1102,8 @@ function switchTab(tab) {
     document.getElementById('history-panel').classList.add('active');
     renderHistory();
   } else if (tab === 'travel') {
-    document.getElementById('travel-panel').classList.add('active');
-    renderTravel();
+    travelPanel.classList.add('active');
+    enterTravelTab();
   } else if (tab === 'subscription') {
     document.getElementById('subscription-panel').classList.add('active');
     renderSubscriptions();

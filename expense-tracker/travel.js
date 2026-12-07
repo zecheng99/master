@@ -4,10 +4,17 @@ const TRAVEL_CATS = [
   { name: '购物', icon: '🛍️' }, { name: '其他', icon: '📦' }
 ];
 const Travel = SpendexTravel;
+const TRANSPORT_SUBCATEGORIES = ['城际交通', '当地交通'];
+const UNSPECIFIED_TRANSPORT = '未细分';
+const RECENT_TRIPS_KEY = 'travel_recent_trip_ids';
 let selectedTravelCat = null;
+let selectedTravelSubcategory = '';
 let selectedTripId = null;
-let viewingTripId = null;
+let travelStatusFilter = 'all';
+let travelCategoryFilter = null;
+let travelSubcategoryFilter = null;
 const travelDrafts = new Map();
+const travelEdits = new Map();
 
 function getTrips() {
   try { return JSON.parse(localStorage.getItem('travel_trips') || '[]'); }
@@ -23,15 +30,19 @@ function travelToday() {
 }
 function preserveTravelDraft() {
   const amount = document.getElementById('travel-amount');
-  if (!amount || !selectedTripId || viewingTripId) return;
+  if (!amount || !selectedTripId) return;
   const draft = {
     amount: amount.value, note: document.getElementById('travel-note').value,
     date: document.getElementById('travel-date').value,
     currency: document.getElementById('travel-currency').value,
     pending: document.getElementById('travel-pending-check').checked,
-    category: selectedTravelCat
+    ignored: document.getElementById('travel-ignored-check').checked,
+    category: selectedTravelCat,
+    subcategory: selectedTravelSubcategory
   };
-  if (draft.amount || draft.note || draft.pending || draft.category || draft.date !== travelToday()) travelDrafts.set(selectedTripId, draft);
+  const edit = travelEdits.get(selectedTripId);
+  if (edit) travelEdits.set(selectedTripId, { ...draft, id: edit.id });
+  else if (draft.amount || draft.note || draft.pending || draft.ignored || draft.category || draft.date !== travelToday()) travelDrafts.set(selectedTripId, draft);
   else travelDrafts.delete(selectedTripId);
 }
 function refreshTravelAfterSync() {
@@ -46,22 +57,43 @@ function refreshTravelAfterSync() {
     if (selection) replacement.setSelectionRange(...selection);
   }
 }
+function recentTripIds() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(RECENT_TRIPS_KEY) || '[]');
+    return Array.isArray(ids) ? ids : [];
+  } catch { return []; }
+}
+function enterTravelTab() {
+  const activeTrips = getTrips().filter(trip => trip.status === 'active');
+  const recentId = recentTripIds().find(id => activeTrips.some(trip => trip.id === id));
+  const tripId = recentId ?? (activeTrips.length === 1 ? activeTrips[0].id : null);
+  if (tripId === null) return showTripList();
+  if (selectedTripId === tripId) return renderTravel();
+  openTrip(tripId);
+}
 function openTrip(tripId) {
   preserveTravelDraft();
-  const trip = getTrips().find(item => item.id === tripId);
+  const trips = getTrips();
+  const trip = trips.find(item => item.id === tripId);
   if (!trip) return showTripList();
+  if (trip.status === 'active') {
+    const activeIds = new Set(trips.filter(item => item.status === 'active').map(item => item.id));
+    const previous = recentTripIds().filter(id => id !== tripId && activeIds.has(id));
+    localStorage.setItem(RECENT_TRIPS_KEY, JSON.stringify([tripId, ...previous]));
+  }
+  if (selectedTripId !== tripId) resetTravelFilters();
   selectedTripId = tripId;
-  viewingTripId = trip.status === 'archived' ? tripId : null;
-  selectedTravelCat = travelDrafts.get(tripId)?.category || null;
   renderTravel();
+  window.scrollTo(0, 0);
   const code = document.getElementById('travel-currency')?.value;
-  if (trip.status === 'active' && code && code !== 'CNY' && !Travel.validRate(Travel.rate(trip, code))) {
+  if (code && code !== 'CNY' && !Travel.validRate(Travel.rate(trip, code))) {
     editTripRates(tripId, 'record', code);
   }
 }
 function showTripList() {
   preserveTravelDraft();
-  selectedTripId = null; viewingTripId = null; selectedTravelCat = null;
+  resetTravelFilters();
+  selectedTripId = null; selectedTravelCat = null;
   renderTravel();
 }
 function createTrip() {
@@ -106,41 +138,105 @@ function confirmRenameTrip(tripId) {
   renderTravel();
 }
 function selectTravelCat(name) {
+  if (selectedTravelCat !== name) selectedTravelSubcategory = '';
   selectedTravelCat = name;
   document.querySelectorAll('.travel-cat-grid .cat-btn').forEach(button => button.classList.toggle('selected', button.dataset.cat === name));
+  renderTransportSubcategories();
   updateTravelSubmit();
+}
+function selectTravelSubcategory(name) {
+  selectedTravelSubcategory = name;
+  renderTransportSubcategories();
+  updateTravelSubmit();
+}
+function renderTransportSubcategories() {
+  const container = document.getElementById('travel-subcategories');
+  container.classList.toggle('show', selectedTravelCat === '出行');
+  if (selectedTravelCat !== '出行') {
+    container.innerHTML = '';
+    return;
+  }
+  const options = [...TRANSPORT_SUBCATEGORIES];
+  const edit = travelEdits.get(selectedTripId);
+  if (edit) {
+    const existing = getTrips().find(trip => trip.id === selectedTripId)?.records.find(record => record.id === edit.id);
+    if (existing?.category === '出行' && !options.includes(existing.subcategory)) options.push(existing.subcategory || '');
+  }
+  container.innerHTML = options.map(name => `<button class="sub-btn${name === selectedTravelSubcategory ? ' selected' : ''}"
+    data-subcategory="${esc(name)}" onclick="selectTravelSubcategory(this.dataset.subcategory)">${esc(name || UNSPECIFIED_TRANSPORT)}</button>`).join('');
+}
+function travelCategorySelected() {
+  if (selectedTravelCat !== '出行') return Boolean(selectedTravelCat);
+  return Boolean(selectedTravelSubcategory) || Boolean(document.querySelector('#travel-subcategories [data-subcategory=""]'));
 }
 function selectTravelCurrency(tripId) {
   const code = document.getElementById('travel-currency').value;
   if (!Travel.supported(code)) return;
-  const trips = getTrips(), trip = trips.find(item => item.id === tripId && item.status === 'active');
-  if (!trip || selectedTripId !== tripId) return;
-  trip.lastCurrency = code;
-  saveTrips(trips);
+  const trips = getTrips(), trip = trips.find(item => item.id === tripId);
+  if (!trip || selectedTripId !== tripId || (trip.status !== 'active' && !travelEdits.has(tripId))) return;
+  if (!travelEdits.has(tripId)) {
+    trip.lastCurrency = code;
+    saveTrips(trips);
+  }
   preserveTravelDraft();
-  document.getElementById('travel-rates').innerHTML = tripRatesHTML(trip, 'record', code);
+  document.getElementById('travel-rates').innerHTML = tripRatesHTML(trip, code);
   if (code !== 'CNY' && !Travel.validRate(Travel.rate(trip, code))) editTripRates(tripId, 'record', code);
 }
 function updateTravelSubmit() {
   const result = SpendexAmount.update('travel-amount');
   const button = document.getElementById('travel-submit-btn');
-  if (button) button.disabled = !(selectedTravelCat && result.valid && result.value > 0);
+  if (button) button.disabled = !(travelCategorySelected() && result.valid && result.value > 0);
 }
 function saveTravelRecord(tripId) {
   const result = SpendexAmount.update('travel-amount');
   const amount = result.value;
   const code = document.getElementById('travel-currency').value;
   const date = document.getElementById('travel-date').value;
-  if (!selectedTravelCat || !result.valid || amount <= 0 || !date || !Travel.supported(code)) return;
+  if (!travelCategorySelected() || !result.valid || amount <= 0 || !date || !Travel.supported(code)) return;
   // Resolve the explicit form's trip, never the first active trip in storage.
-  const trips = getTrips(), trip = trips.find(item => item.id === tripId && item.status === 'active');
-  if (!trip || selectedTripId !== tripId) { alert('此行程已结束或不存在，请返回行程列表'); return; }
-  trip.lastCurrency = code;
-  trip.records.push({ id: newRecordId(), date, category: selectedTravelCat, amount, currency: code,
-    note: document.getElementById('travel-note').value.trim(), pending: document.getElementById('travel-pending-check').checked });
+  const edit = travelEdits.get(tripId);
+  const trips = getTrips(), trip = trips.find(item => item.id === tripId);
+  if (!trip || selectedTripId !== tripId || (!edit && trip.status !== 'active')) {
+    alert('此行程已结束或不存在，请返回行程列表'); return;
+  }
+  const fields = { date, category: selectedTravelCat, subcategory: selectedTravelCat === '出行' ? selectedTravelSubcategory : '', amount, currency: code,
+    note: document.getElementById('travel-note').value.trim(), pending: document.getElementById('travel-pending-check').checked,
+    ignored: document.getElementById('travel-ignored-check').checked };
+  if (edit) {
+    const index = trip.records.findIndex(record => record.id === edit.id);
+    if (index === -1) {
+      alert('这条记录已删除');
+      return cancelTravelEdit(tripId);
+    }
+    trip.records[index] = { ...trip.records[index], ...fields };
+    travelEdits.delete(tripId);
+  } else {
+    trip.lastCurrency = code;
+    trip.records.push({ id: newRecordId(), ...fields });
+    travelDrafts.delete(tripId);
+  }
   saveTrips(trips);
-  travelDrafts.delete(tripId); selectedTravelCat = null;
   showToast(); renderTravel();
+}
+function editTravelRecord(tripId, recordId) {
+  const record = getTrips().find(trip => trip.id === tripId)?.records.find(item => item.id === recordId);
+  if (!record || selectedTripId !== tripId) return;
+  if (travelEdits.has(tripId)) {
+    if (travelEdits.get(tripId).id === recordId) {
+      document.getElementById('travel-form-label').scrollIntoView({ block: 'start' });
+      return;
+    }
+    if (!confirm('放弃当前编辑，改为编辑这条记录？')) return;
+  } else {
+    preserveTravelDraft();
+  }
+  travelEdits.set(tripId, { ...record, currency: Travel.currency(record) });
+  renderTravel();
+  document.getElementById('travel-form-label').scrollIntoView({ block: 'start' });
+}
+function cancelTravelEdit(tripId) {
+  travelEdits.delete(tripId);
+  renderTravel();
 }
 function delTravelRecord(tripId, recordId) {
   if (!confirm('删除这条记录？')) return;
@@ -148,6 +244,7 @@ function delTravelRecord(tripId, recordId) {
   if (!trip) return;
   preserveTravelDraft();
   trip.records = trip.records.filter(record => record.id !== recordId);
+  if (travelEdits.get(tripId)?.id === recordId) travelEdits.delete(tripId);
   saveTrips(trips); renderTravel();
 }
 function getTripDateRange(trip) {
@@ -158,22 +255,16 @@ function getTripDateRange(trip) {
 function foreignCurrencies(trip) {
   return Object.keys(Travel.totals(trip).byCurrency).filter(code => code !== 'CNY').sort();
 }
-function rateCurrencies(trip, extraCode) {
-  return [...new Set([...foreignCurrencies(trip), ...Object.keys(trip.rates || {}), extraCode])]
+function rateCurrencies(trip, extraCode, action = 'record') {
+  if (action === 'end') return foreignCurrencies(trip);
+  return [...new Set([...trip.records.map(Travel.currency), ...Object.keys(trip.rates || {}), extraCode])]
     .filter(code => code !== 'CNY' && Travel.supported(code)).sort();
-}
-function viewTripSummary(tripId) {
-  preserveTravelDraft();
-  const trip = getTrips().find(item => item.id === tripId);
-  if (!trip) return showTripList();
-  if (!Travel.totals(trip).complete) return editTripRates(tripId, 'summary');
-  viewingTripId = tripId; renderTravel();
 }
 function endTrip(tripId) {
   preserveTravelDraft();
   const trip = getTrips().find(item => item.id === tripId && item.status === 'active');
   if (!trip) return;
-  if (travelDrafts.has(tripId) && !confirm('当前还有未提交的记账内容。继续结束行程？')) return;
+  if ((travelDrafts.has(tripId) || travelEdits.has(tripId)) && !confirm('当前还有未提交的记账内容。继续结束行程？')) return;
   if (foreignCurrencies(trip).length) return editTripRates(tripId, 'end');
   if (confirm('结束「' + trip.name + '」？其他行程不受影响。')) finishTrip(tripId);
 }
@@ -183,15 +274,15 @@ function finishTrip(tripId) {
   if (!Travel.totals(trip).complete) return editTripRates(tripId, 'end');
   trip.status = 'archived'; trip.archivedAt = travelToday();
   saveTrips(trips);
-  travelDrafts.delete(tripId); selectedTravelCat = null;
-  viewingTripId = tripId; selectedTripId = tripId; renderTravel();
+  travelDrafts.delete(tripId); travelEdits.delete(tripId);
+  renderTravel();
 }
-function editTripRates(tripId, action = 'summary', extraCode = '') {
+function editTripRates(tripId, action = 'record', extraCode = '') {
   if (document.getElementById('trip-rates-modal')) return;
   const trip = getTrips().find(item => item.id === tripId);
   if (!trip) return;
   preserveTravelDraft();
-  const codes = rateCurrencies(trip, extraCode);
+  const codes = rateCurrencies(trip, extraCode, action);
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay'; overlay.id = 'trip-rates-modal';
   overlay.dataset.currency = extraCode;
@@ -204,7 +295,7 @@ function editTripRates(tripId, action = 'summary', extraCode = '') {
     }).join('')}
     <p class="rate-error" id="trip-rate-error" role="alert"></p>
     <div class="modal-btns"><button class="modal-cancel" onclick="document.getElementById('trip-rates-modal').remove();refreshTravelAfterSync()">取消</button>
-      <button class="modal-confirm" onclick="confirmTripRates(${tripId},'${action}')">${action === 'end' ? '保存并结束' : action === 'record' ? '保存汇率' : '保存并汇总'}</button></div></div>`;
+      <button class="modal-confirm" onclick="confirmTripRates(${tripId},'${action}')">${action === 'end' ? '保存并结束' : '保存汇率'}</button></div></div>`;
   document.body.appendChild(overlay);
 }
 function confirmTripRates(tripId, action) {
@@ -213,7 +304,7 @@ function confirmTripRates(tripId, action) {
   if (!trip) { document.getElementById('trip-rates-modal').remove(); return showTripList(); }
   const rates = { ...trip.rates };
   const extraCode = document.getElementById('trip-rates-modal').dataset.currency;
-  for (const code of rateCurrencies(trip, extraCode)) {
+  for (const code of rateCurrencies(trip, extraCode, action)) {
     const input = document.getElementById('trip-rate-' + code);
     if (!input) {
       document.getElementById('trip-rates-modal').remove();
@@ -226,13 +317,13 @@ function confirmTripRates(tripId, action) {
   trip.rates = rates; saveTrips(trips);
   document.getElementById('trip-rates-modal').remove();
   if (action === 'end') finishTrip(tripId);
-  else if (action === 'record') refreshTravelAfterSync();
-  else { viewingTripId = tripId; renderTravel(); }
+  else refreshTravelAfterSync();
 }
 function deleteTrip(tripId) {
   if (!confirm('删除这个行程及其所有记录？')) return;
   saveTrips(getTrips().filter(trip => trip.id !== tripId));
-  travelDrafts.delete(tripId); showTripList();
+  showTripList();
+  travelDrafts.delete(tripId); travelEdits.delete(tripId);
 }
 function tripCurrencyChips(trip) {
   return Object.entries(Travel.totals(trip).byCurrency).map(([code, amount]) => `<span class="currency-chip">${Travel.money(amount, code)}</span>`).join('');
@@ -241,26 +332,20 @@ function tripTotalLabel(trip) {
   const totals = Travel.totals(trip);
   return totals.complete ? '折合人民币 ¥' + totals.cny.toFixed(2) : '待填写汇率';
 }
-function tripRatesHTML(trip, action = 'summary', extraCode = '') {
+function tripRatesHTML(trip, extraCode = '') {
   const codes = rateCurrencies(trip, extraCode);
   if (!codes.length) return '';
   return `<div class="card rate-summary"><div class="rate-summary-header"><span>行程汇率</span>
-    <button class="trip-back" onclick="editTripRates(${trip.id},'${action}','${extraCode}')">修改汇率</button></div>
+    <button class="trip-back" onclick="editTripRates(${trip.id},'record','${extraCode}')">修改汇率</button></div>
     ${codes.map(code => {
       const info = Travel.currencies.find(item => item.code === code), value = Travel.rate(trip, code);
       return `<p>${info.unit} ${code} = ${Travel.validRate(value) ? Number((value * info.unit).toPrecision(12)) + ' CNY' : '待填写'}</p>`;
     }).join('')}</div>`;
 }
 function renderTravel() {
-  if (viewingTripId) {
-    const trip = getTrips().find(item => item.id === viewingTripId);
-    if (trip) return renderTripSummary(trip.id);
-  } else if (selectedTripId) {
-    const trip = getTrips().find(item => item.id === selectedTripId);
-    if (trip?.status === 'active') return renderTripRecorder(trip);
-    if (trip?.status === 'archived') { viewingTripId = trip.id; return renderTripSummary(trip.id); }
-  }
-  selectedTripId = null; viewingTripId = null; selectedTravelCat = null;
+  const trip = getTrips().find(item => item.id === selectedTripId);
+  if (trip) return renderTrip(trip);
+  selectedTripId = null; selectedTravelCat = null;
   renderTripList();
 }
 function renderTripList() {
@@ -280,30 +365,86 @@ function renderTripList() {
   if (!trips.length) html += '<div class="card"><div class="empty-msg">还没有行程记录，可以同时创建多个行程</div></div>';
   document.getElementById('travel-panel').innerHTML = html;
 }
+function resetTravelFilters() {
+  travelStatusFilter = 'all';
+  travelCategoryFilter = null;
+  travelSubcategoryFilter = null;
+}
+function setTravelStatusFilter(status) {
+  preserveTravelDraft();
+  resetTravelFilters();
+  travelStatusFilter = status;
+  renderTravel();
+}
+function setTravelCategoryFilter(category) {
+  preserveTravelDraft();
+  const next = travelCategoryFilter === category ? null : category;
+  resetTravelFilters();
+  travelCategoryFilter = next;
+  renderTravel();
+  document.getElementById('travel-records-label')?.scrollIntoView({ block: 'start' });
+}
+function setTravelSubcategoryFilter(subcategory) {
+  preserveTravelDraft();
+  travelSubcategoryFilter = subcategory === travelSubcategoryFilter ? null : subcategory;
+  renderTravel();
+}
+function tripRecordFiltersHTML(records) {
+  const pending = records.filter(record => record.pending).length;
+  const ignored = records.filter(record => record.ignored).length;
+  const statuses = [
+    { key: 'all', label: '全部', show: true },
+    { key: 'pending', label: `待确认(${pending})`, show: pending > 0 || travelStatusFilter === 'pending' },
+    { key: 'ignored', label: `已忽略(${ignored})`, show: ignored > 0 || travelStatusFilter === 'ignored' }
+  ];
+  const subcategories = travelCategoryFilter === '出行'
+    ? [...new Set(records.filter(record => record.category === '出行' && !record.ignored).map(record => record.subcategory || ''))]
+    : [];
+  if (!pending && !ignored && travelStatusFilter === 'all' && !subcategories.length) return '';
+  return `<div class="card">
+    ${pending || ignored || travelStatusFilter !== 'all' ? `<div class="filter-bar" aria-label="记录状态">${statuses.filter(status => status.show).map(({ key, label }) =>
+      `<button class="filter-btn${travelStatusFilter === key ? ' active' : ''}" aria-pressed="${travelStatusFilter === key}" onclick="setTravelStatusFilter('${key}')">${label}</button>`).join('')}</div>` : ''}
+    ${subcategories.length ? `<div class="filter-bar" aria-label="出行子类">${subcategories.map(name =>
+      `<button class="filter-btn${travelSubcategoryFilter === name ? ' active' : ''}" aria-pressed="${travelSubcategoryFilter === name}"
+        data-subcategory="${esc(name)}" onclick="setTravelSubcategoryFilter(this.dataset.subcategory)">${esc(name || UNSPECIFIED_TRANSPORT)}</button>`).join('')}</div>` : ''}
+  </div>`;
+}
 function tripRecordsHTML(trip, allowDelete) {
-  if (!trip.records.length) return '';
-  return `<p class="card-label">记录</p><div class="card">` + [...trip.records].sort((a, b) => b.id - a.id).map(record => {
+  if (!trip.records.length && !travelCategoryFilter && travelStatusFilter === 'all') return '';
+  let records = trip.records;
+  if (travelStatusFilter === 'pending') records = records.filter(record => record.pending);
+  else if (travelStatusFilter === 'ignored') records = records.filter(record => record.ignored);
+  if (travelCategoryFilter) records = records.filter(record => !record.ignored && record.category === travelCategoryFilter &&
+    (travelSubcategoryFilter === null || (record.subcategory || '') === travelSubcategoryFilter));
+  const totals = travelCategoryFilter && Travel.totals({ ...trip, records });
+  const label = travelCategoryFilter
+    ? `记录 · ${esc(travelCategoryFilter)}${travelSubcategoryFilter !== null ? ' · ' + esc(travelSubcategoryFilter || UNSPECIFIED_TRANSPORT) : ''}
+      （${records.length} 笔 ${totals.complete ? '¥' + totals.cny.toFixed(2) : '待折算'}）
+      <button class="cat-filter-clear" data-category="${esc(travelCategoryFilter)}" onclick="setTravelCategoryFilter(this.dataset.category)">✕ 显示全部</button>`
+    : '记录';
+  const heading = `<p class="card-label" id="travel-records-label">${label}</p>${tripRecordFiltersHTML(trip.records)}`;
+  if (!records.length) return heading + '<div class="card"><div class="empty-msg">没有符合条件的记录</div></div>';
+  return heading + '<div class="card">' + [...records].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map(record => {
     const cat = TRAVEL_CATS.find(item => item.name === record.category), value = Travel.converted(trip, record), code = Travel.currency(record);
-    return `<div class="record-item"><div class="record-left">
-      <div class="record-cat">${cat?.icon || ''} ${esc(record.category)}${record.pending ? '<span class="record-badge pending">待确认</span>' : ''}</div>
+    return `<div class="record-item${record.ignored ? ' ignored' : ''}"><div class="record-left">
+      <div class="record-cat">${cat?.icon || ''} ${esc(record.category)}${record.category === '出行' ? ' · ' + esc(record.subcategory || UNSPECIFIED_TRANSPORT) : ''}
+        ${record.pending ? '<span class="record-badge pending">待确认</span>' : ''}${record.ignored ? '<span class="record-badge ignored">已忽略</span>' : ''}</div>
       <div class="record-meta">${esc(record.date)}${record.note ? ' · ' + esc(record.note) : ''}</div></div>
       <div class="record-right"><div class="record-amt">-${Travel.money(record.amount, code)}</div>
         ${code !== 'CNY' ? `<div class="record-meta">${value === null ? '待折算' : '约 ¥' + value.toFixed(2)}</div>` : ''}</div>
+      <button class="record-edit-btn" aria-label="编辑记录" onclick="editTravelRecord(${trip.id},${record.id})">✏️</button>
       ${allowDelete ? `<button class="record-del-btn" aria-label="删除记录" onclick="delTravelRecord(${trip.id},${record.id})">×</button>` : ''}</div>`;
   }).join('') + '</div>';
 }
-function renderTripRecorder(trip) {
-  const draft = travelDrafts.get(trip.id);
+function tripFormHTML(trip, draft, code, editing) {
   selectedTravelCat = draft?.category || null;
-  const code = draft?.currency || trip.lastCurrency || 'CNY';
-  let html = `<button class="trip-back" onclick="showTripList()">‹ 返回行程列表</button>
-    <div class="card"><div class="trip-header">
-      <h2>${esc(trip.name)} <button class="record-edit-btn" aria-label="修改行程名称" onclick="renameTripModal(${trip.id})">✏️</button></h2>
-      <div class="trip-total">${tripTotalLabel(trip)}</div><div class="currency-chips">${tripCurrencyChips(trip)}</div>
-      <div class="trip-meta">进行中 · ${trip.records.length} 笔 · ${getTripDateRange(trip)}</div></div></div>
-    <div id="travel-rates" style="display:contents">${tripRatesHTML(trip, 'record', code)}</div>
-    <p class="card-label">类别</p><div class="card"><div class="travel-cat-grid">${TRAVEL_CATS.map(cat =>
-      `<button class="cat-btn${selectedTravelCat === cat.name ? ' selected' : ''}" data-cat="${cat.name}" onclick="selectTravelCat('${cat.name}')"><span class="icon">${cat.icon}</span>${cat.name}</button>`).join('')}</div></div>
+  selectedTravelSubcategory = draft?.subcategory || '';
+  const categories = selectedTravelCat && !TRAVEL_CATS.some(cat => cat.name === selectedTravelCat)
+    ? [...TRAVEL_CATS, { name: selectedTravelCat, icon: '📦' }] : TRAVEL_CATS;
+  return `<p class="card-label" id="travel-form-label">${editing ? '编辑记录 · 类别' : '类别'}</p>
+    <div class="card"><div class="travel-cat-grid">${categories.map(cat =>
+      `<button class="cat-btn${selectedTravelCat === cat.name ? ' selected' : ''}" data-cat="${esc(cat.name)}" onclick="selectTravelCat(this.dataset.cat)"><span class="icon">${cat.icon}</span>${esc(cat.name)}</button>`).join('')}</div>
+      <div class="sub-cats" id="travel-subcategories" aria-label="出行子类"></div></div>
     <p class="card-label">详情</p><div class="card">
       <div class="form-row"><label class="form-label" for="travel-date">日期</label><input class="form-input" type="date" id="travel-date" value="${esc(draft?.date || travelToday())}"></div>
       <div class="form-row travel-money-row"><label class="form-label" for="travel-amount">金额</label>
@@ -312,40 +453,52 @@ function renderTripRecorder(trip) {
       <div class="amount-calculation" id="travel-amount-calculation" hidden><span id="travel-amount-result" role="status" aria-live="polite"></span><button type="button" id="travel-amount-use-result" onclick="SpendexAmount.useResult('travel-amount')" hidden>使用结果</button></div>
       <div class="form-row"><label class="form-label" for="travel-note">备注</label><input class="form-input" type="text" id="travel-note" placeholder="可选" value="${esc(draft?.note || '')}"></div>
       <p class="travel-help">按原币金额记录，人民币累计按行程汇率计算。汇率可随时修改。</p></div>
-    <div class="card"><div class="form-toggle-row"><div><label for="travel-pending-check">待确认</label><div class="toggle-desc">标记后可快速识别</div></div>
-      <div class="toggle-switch"><input type="checkbox" id="travel-pending-check"${draft?.pending ? ' checked' : ''}><span class="slider" onclick="document.getElementById('travel-pending-check').click()"></span></div></div></div>
-    <div class="btn-group"><button class="btn btn-primary" id="travel-submit-btn" onclick="saveTravelRecord(${trip.id})" disabled>记一笔</button></div>`;
-  html += tripRecordsHTML(trip, true);
-  html += `<div class="btn-group"><button class="btn btn-secondary" onclick="viewTripSummary(${trip.id})">查看汇总</button>
-    <button class="btn btn-secondary" onclick="importTripCSV(${trip.id})">导入 CSV</button><button class="btn btn-cancel" onclick="endTrip(${trip.id})">结束行程</button></div>`;
-  document.getElementById('travel-panel').innerHTML = html;
-  updateTravelSubmit();
+    <div class="card"><div class="form-toggle-row"><div><label for="travel-pending-check">待确认</label><div class="toggle-desc">标记后可在记录中筛选</div></div>
+      <div class="toggle-switch"><input type="checkbox" id="travel-pending-check"${draft?.pending ? ' checked' : ''}><span class="slider" onclick="document.getElementById('travel-pending-check').click()"></span></div></div>
+      <div class="form-toggle-row"><div><label for="travel-ignored-check">忽略此笔</label><div class="toggle-desc">不计入支出总计</div></div>
+      <div class="toggle-switch"><input type="checkbox" id="travel-ignored-check"${draft?.ignored ? ' checked' : ''}><span class="slider" onclick="document.getElementById('travel-ignored-check').click()"></span></div></div></div>
+    <div class="btn-group"><button class="btn btn-primary" id="travel-submit-btn" onclick="saveTravelRecord(${trip.id})" disabled>${editing ? '保存修改' : '记一笔'}</button>
+      ${editing ? `<button class="btn btn-cancel" onclick="cancelTravelEdit(${trip.id})">取消编辑</button>` : ''}</div>`;
 }
-function returnFromTripSummary(tripId) {
-  const trip = getTrips().find(item => item.id === tripId);
-  if (trip?.status === 'active') openTrip(tripId);
-  else showTripList();
-}
-function renderTripSummary(tripId) {
-  const trip = getTrips().find(item => item.id === tripId);
-  if (!trip) return showTripList();
-  const totals = Travel.totals(trip), byCat = {};
-  for (const record of trip.records) (byCat[record.category] ||= []).push(record);
-  let html = `<button class="trip-back" onclick="showTripList()">‹ 返回行程列表</button>
-    <div class="card"><div class="trip-summary-total"><div class="label">${esc(trip.name)} · ${trip.status === 'active' ? '进行中' : '已结束'}</div>
-      <div class="amount">${totals.complete ? '¥' + totals.cny.toFixed(2) : '待折算'}</div><div class="trip-meta">${totals.complete ? '折合人民币' : '尚有外币未填写汇率'}</div>
+function tripSummaryHTML(trip, active) {
+  const totals = Travel.totals(trip), byCat = new Map();
+  for (const record of trip.records) {
+    if (record.ignored) continue;
+    if (!byCat.has(record.category)) byCat.set(record.category, []);
+    byCat.get(record.category).push(record);
+  }
+  return `<p class="card-label">汇总</p>
+    <div class="card"><div class="trip-summary-total">
+      <h2>${esc(trip.name)}${active ? ` <button class="record-edit-btn" aria-label="修改行程名称" onclick="renameTripModal(${trip.id})">✏️</button>` : ''}</h2>
+      <div class="label">总支出 · 折合人民币</div>
+      <div class="amount">${totals.complete ? '¥' + totals.cny.toFixed(2) : '待折算'}</div>
+      ${totals.complete ? '' : '<div class="label">尚有外币未填写汇率</div>'}
       <div class="currency-chips">${tripCurrencyChips(trip)}</div></div>
-      <div class="trip-summary-meta">${getTripDateRange(trip)} · 共 ${trip.records.length} 笔</div>
-      ${Object.keys(byCat).length ? '<div class="cat-breakdown">' + Object.entries(byCat).map(([cat, records]) => {
+      <div class="trip-summary-meta">${active ? '进行中' : '已结束'} · ${getTripDateRange(trip)} · 共 ${trip.records.length} 笔</div>
+      ${byCat.size ? '<div class="cat-breakdown">' + [...byCat].map(([cat, records]) => {
         const subtotal = Travel.totals({ ...trip, records }), info = TRAVEL_CATS.find(item => item.name === cat);
-        return `<div class="cat-breakdown-row"><span>${info?.icon || ''} ${esc(cat)}</span><span class="category-totals"><span class="amt">${subtotal.complete ? '¥' + subtotal.cny.toFixed(2) : '待折算'}</span><span class="record-meta">${Object.entries(subtotal.byCurrency).map(([code, amount]) => Travel.money(amount, code)).join(' · ')}</span></span></div>`;
+        return `<button class="cat-breakdown-row${travelCategoryFilter === cat ? ' active' : ''}" aria-pressed="${travelCategoryFilter === cat}"
+          data-category="${esc(cat)}" onclick="setTravelCategoryFilter(this.dataset.category)"><span>${info?.icon || ''} ${esc(cat)}</span><span class="category-totals"><span class="amt">${subtotal.complete ? '¥' + subtotal.cny.toFixed(2) : '待折算'}</span><span class="record-meta">${Object.entries(subtotal.byCurrency).map(([code, amount]) => Travel.money(amount, code)).join(' · ')}</span></span></button>`;
       }).join('') + '</div>' : ''}</div>`;
-  html += tripRatesHTML(trip);
-  html += tripRecordsHTML(trip, false);
-  html += `<div class="btn-group"><button class="btn btn-primary" onclick="exportTripCSV(${trip.id})">导出 CSV</button>
-    <button class="btn btn-secondary" onclick="returnFromTripSummary(${trip.id})">${trip.status === 'active' ? '继续记账' : '返回列表'}</button>
+}
+function renderTrip(trip) {
+  const active = trip.status === 'active';
+  const edit = travelEdits.get(trip.id);
+  const draft = edit || (active ? travelDrafts.get(trip.id) : undefined);
+  const code = draft?.currency || (active ? trip.lastCurrency : undefined) || 'CNY';
+  let html = `<button class="trip-back" onclick="showTripList()">‹ 返回行程列表</button>${tripSummaryHTML(trip, active)}
+    <div id="travel-rates" style="display:contents">${tripRatesHTML(trip, code)}</div>`;
+  if (active || edit) html += tripFormHTML(trip, draft, code, Boolean(edit));
+  html += tripRecordsHTML(trip, active);
+  html += `<div class="btn-group"><button class="btn btn-secondary" onclick="exportTripCSV(${trip.id})">导出 CSV</button>
+    ${active ? `<button class="btn btn-secondary" onclick="importTripCSV(${trip.id})">导入 CSV</button>
+    <button class="btn btn-cancel" onclick="endTrip(${trip.id})">结束行程</button>` : ''}
     <button class="btn btn-cancel" onclick="deleteTrip(${trip.id})">删除行程</button></div>`;
   document.getElementById('travel-panel').innerHTML = html;
+  if (active || edit) {
+    renderTransportSubcategories();
+    updateTravelSubmit();
+  }
 }
 function exportTripCSV(tripId) {
   const trip = getTrips().find(item => item.id === tripId);
