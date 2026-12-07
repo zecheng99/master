@@ -936,11 +936,11 @@ function renderHistory() {
 
   let displayRecords;
   if (activeFilter === 'pending') {
-    displayRecords = monthRecords.filter(r => r.pending).sort((a,b) => b.id - a.id);
+    displayRecords = monthRecords.filter(r => r.pending);
   } else if (activeFilter === 'ignored') {
-    displayRecords = monthRecords.filter(r => r.ignored).sort((a,b) => b.id - a.id);
+    displayRecords = monthRecords.filter(r => r.ignored);
   } else {
-    displayRecords = monthRecords.slice().sort((a,b) => b.id - a.id);
+    displayRecords = monthRecords.slice();
   }
 
   if (catFilter && activeFilter === 'all') {
@@ -948,6 +948,7 @@ function renderHistory() {
   } else if (catFilter) {
     catFilter = null;
   }
+  displayRecords.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
 
   const all = monthRecords.slice().sort((a,b) => b.id - a.id);
   const incRecs = all.filter(r => r.type === '收入' && countsTowardsTotals(r));
