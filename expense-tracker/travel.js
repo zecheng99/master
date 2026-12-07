@@ -467,23 +467,21 @@ function tripSummaryHTML(trip, active) {
     if (!byCat.has(record.category)) byCat.set(record.category, []);
     byCat.get(record.category).push(record);
   }
+  const subtotals = [...byCat].map(([category, records]) => ({ category, ...Travel.totals({ ...trip, records }) }))
+    .sort((a, b) => Number(b.complete) - Number(a.complete) || (a.complete ? b.cny - a.cny : 0));
   return `<p class="card-label">汇总</p>
     <div class="card"><div class="trip-summary-total">
       <h2>${esc(trip.name)}${active ? ` <button class="record-edit-btn" aria-label="修改行程名称" onclick="renameTripModal(${trip.id})">✏️</button>` : ''}</h2>
       <div class="label">总支出 · 折合人民币</div>
       <div class="amount">${totals.complete ? '¥' + totals.cny.toFixed(2) : '待折算'}</div>
-      ${totals.complete ? '' : '<div class="label">尚有外币未填写汇率</div>'}
-      <div class="currency-chips">${tripCurrencyChips(trip)}</div></div>
+      ${totals.complete ? '' : '<div class="label">尚有外币未填写汇率</div>'}</div>
       <div class="trip-summary-meta">${active ? '进行中' : '已结束'} · ${getTripDateRange(trip)} · 共 ${trip.records.length} 笔</div>
-      ${byCat.size ? '<div class="cat-breakdown travel-breakdown">' + [...byCat].map(([cat, records]) => {
-        const subtotal = Travel.totals({ ...trip, records }), info = TRAVEL_CATS.find(item => item.name === cat);
-        const currencies = Object.entries(subtotal.byCurrency);
+      ${subtotals.length ? '<div class="cat-breakdown travel-breakdown">' + subtotals.map(({ category: cat, cny, complete }) => {
+        const info = TRAVEL_CATS.find(item => item.name === cat);
         return `<button class="cat-breakdown-row${travelCategoryFilter === cat ? ' active' : ''}" aria-pressed="${travelCategoryFilter === cat}"
           data-category="${esc(cat)}" onclick="setTravelCategoryFilter(this.dataset.category)">
           <span class="travel-category-name">${info ? `<span aria-hidden="true">${info.icon}</span> ` : ''}${esc(cat)}</span>
-          <span class="amt">${subtotal.complete ? '¥' + subtotal.cny.toFixed(2) : '待折算'}</span>
-          ${currencies.length > 1 || currencies.some(([code]) => code !== 'CNY') ?
-            `<span class="travel-category-currencies">${currencies.map(([code, amount]) => `<span>${Travel.money(amount, code)}</span>`).join('')}</span>` : ''}</button>`;
+          <span class="amt">${complete ? '¥' + cny.toFixed(2) : '待折算'}</span></button>`;
       }).join('') + '</div>' : ''}</div>`;
 }
 function renderTrip(trip) {

@@ -203,7 +203,9 @@ try {
     trip.records.push(
       { id: 9, date: '2026-01-02', category: '出行', amount: 3250, currency: 'CNY' },
       { id: 10, date: '2026-01-02', category: '出行', amount: 19900, currency: 'JPY' },
-      { id: 11, date: '2026-01-03', category: '住宿', amount: 1691 }
+      { id: 11, date: '2026-01-03', category: '住宿', amount: 1691 },
+      { id: 12, date: '2026-01-03', category: '购物', amount: 6000 },
+      { id: 13, date: '2026-01-03', category: '门票', amount: 8000, currency: 'GBP' }
     );
     trip.rates.JPY = .042;
     saveTrips(trips); renderTravel();
@@ -212,11 +214,15 @@ try {
     await page.setViewportSize({ width, height: 844 });
     assert.equal(await page.locator('.travel-breakdown').evaluate(group => {
       const rows = [...group.querySelectorAll('button')];
-      return rows.length === 2 && rows[0].offsetLeft === rows[1].offsetLeft &&
-        [...group.querySelectorAll('.travel-category-name, .travel-category-currencies > span')].every(item =>
+      return rows.length === 4 && rows[0].offsetTop === rows[1].offsetTop &&
+        rows[0].offsetLeft < rows[1].offsetLeft && rows[2].offsetTop === rows[3].offsetTop &&
+        rows[2].offsetTop > rows[0].offsetTop &&
+        [...group.querySelectorAll('.travel-category-name, .amt')].every(item =>
           item.getBoundingClientRect().height < 22 && item.scrollWidth <= item.clientWidth);
-    }), true, 'Category labels and currency amounts fit without being split at width ' + width);
+    }), true, 'The summary fits two cards per row at width ' + width);
   }
+  assert.deepEqual(await page.locator('.travel-breakdown .amt').allTextContents(), ['¥6000.00', '¥4225.80', '¥1691.00', '待折算']);
+  assert.doesNotMatch(await page.locator('.travel-breakdown, .trip-summary-total').allTextContents().then(texts => texts.join(' ')), /CNY|JPY|USD|GBP/);
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => showTripList());
