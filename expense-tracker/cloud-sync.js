@@ -3,7 +3,7 @@
   const { merge, flatten, materialize } = SpendexSyncCore;
   const DEFAULT_SYNC_URL = 'https://spendex-sync.zechengyu90.workers.dev';
   const STATE = 'spendex_sync_entries_v1', CONFIG = 'spendex_sync_config_v1';
-  let timer, running = false, rerun = false, generation = 0;
+  let timer, refreshTimer, running = false, rerun = false, generation = 0;
   let status = '未开启云同步';
   const read = (key, fallback) => JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback));
   const entries = () => read(STATE, {});
@@ -53,6 +53,9 @@
     localStorage.setItem('expense_subscriptions', JSON.stringify(data.subscriptions));
     localStorage.setItem('expense_subscription_states', JSON.stringify(data.subscriptionStates));
     if (data.budget !== null) localStorage.setItem('weekly_food_budget', data.budget);
+    refreshViews();
+  }
+  function refreshViews() {
     if (document.getElementById('history-panel').classList.contains('active')) renderHistory();
     const travel = document.getElementById('travel-panel');
     if (travel.classList.contains('active') && !document.querySelector('.modal-overlay')) {
@@ -61,9 +64,9 @@
     }
     if (document.getElementById('subscription-panel')?.classList.contains('active') && !document.querySelector('.modal-overlay')) renderSubscriptions();
   }
-  async function request(url, key, options = {}) {
+  async function request(url, key, signal, options = {}) {
     const response = await fetch(url + '/sync', {
-      ...options, cache: 'no-store', signal: AbortSignal.timeout(20000),
+      ...options, cache: 'no-store', signal,
       headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' }
     });
     if (response.status === 401) throw new Error('同步密钥不正确');
@@ -80,13 +83,14 @@
     clearTimeout(timer);
     setStatus('正在同步…');
     try {
+      const signal = AbortSignal.timeout(25000);
       capture();
       for (let attempt = 0; attempt < 5; attempt++) {
-        const remote = await request(cfg.url, cfg.key);
+        const remote = await request(cfg.url, cfg.key, signal);
         if (runGeneration !== generation) return;
         let combined = merge(remote.entries, entries());
         if (JSON.stringify(combined) !== JSON.stringify(remote.entries)) {
-          const result = await request(cfg.url, cfg.key, {
+          const result = await request(cfg.url, cfg.key, signal, {
             method: 'PUT', body: JSON.stringify({ revision: remote.revision, entries: combined })
           });
           if (runGeneration !== generation) return;
@@ -94,14 +98,19 @@
           if (result.entries) combined = merge(combined, result.entries);
         }
         const latest = entries();
-        apply(merge(combined, latest));
-        if (JSON.stringify(merge(combined, latest)) !== JSON.stringify(combined)) rerun = true;
+        const merged = merge(combined, latest);
+        apply(merged);
+        if (JSON.stringify(merged) !== JSON.stringify(combined)) rerun = true;
         setStatus('已同步 · ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }));
         return;
       }
       throw new Error('其他设备正在更新，稍后自动重试');
     } catch (error) {
-      if (runGeneration === generation) setStatus('同步失败：' + (error instanceof TypeError ? '无法连接云端，稍后自动重试' : error.message));
+      if (runGeneration === generation) {
+        const reason = error.name === 'TimeoutError' ? '云端响应超时，稍后自动重试' :
+          error instanceof TypeError ? '无法连接云端，稍后自动重试' : error.message;
+        setStatus('同步失败：' + reason);
+      }
     } finally {
       running = false;
       if (rerun) { rerun = false; timer = setTimeout(sync, 1200); }
@@ -130,7 +139,7 @@
         if (key.length < 24 || !/^[\x21-\x7e]+$/.test(key)) throw new Error('同步密钥须为至少 24 位的英文、数字或符号');
         const old = config();
         if (old.key && old.key !== key && !confirm('更换同步密钥后将使用新密钥连接云端，继续？')) return;
-        generation++;
+        if (old.key !== key) generation++;
         localStorage.setItem(CONFIG, JSON.stringify({ url: old.url, key }));
         sync();
       } catch (error) { setStatus(error.message); }
@@ -146,9 +155,16 @@
   capture(!existed);
   window.addEventListener('online', sync);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
-  // Storage is shared by browser tabs. Refresh views without uploading stale tab state.
+  // A second tab already writes the shared ledger. Refresh without interrupting an in-flight sync.
   window.addEventListener('storage', event => {
-    if ([STATE, CONFIG].includes(event.key)) { generation++; sync(); }
+    if (event.key === STATE) {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(refreshViews, 0);
+    } else if (event.key === CONFIG) {
+      generation++;
+      if (config().key) sync();
+      else setStatus('已断开，本机和云端数据均保留');
+    }
   });
   setInterval(() => { if (!document.hidden) sync(); }, 30000);
   sync();

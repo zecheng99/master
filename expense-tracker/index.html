@@ -579,8 +579,8 @@ main {
 
 <div class="toast" id="toast">已记录</div>
 
-<script src="expense-csv.js"></script>
-<script src="amount-math.js"></script>
+<script src="expense-csv.js?v=28"></script>
+<script src="amount-math.js?v=28"></script>
 <script>
 const CATS = [
   {code:"A-衣", icon:"👔", subs:["衣物","护肤品","彩妆"]},
@@ -1104,7 +1104,9 @@ function switchTab(tab) {
     renderHistory();
   } else if (tab === 'travel') {
     travelPanel.classList.add('active');
-    enterTravelTab();
+    if (typeof enterTravelTab === 'function') enterTravelTab();
+    else if (typeof renderTravel === 'function') renderTravel();
+    else travelPanel.innerHTML = '<div class="card"><div class="empty-msg">旅行账单组件未能加载，请联网刷新页面。</div></div>';
   } else if (tab === 'subscription') {
     document.getElementById('subscription-panel').classList.add('active');
     renderSubscriptions();
@@ -1134,11 +1136,11 @@ function init() {
 
 init();
 </script>
-<script src="travel-core.js"></script>
-<script src="travel.js"></script>
-<script src="subscription-core.js"></script>
-<script src="subscriptions.js"></script>
-<script src="sync-core.js"></script>
-<script src="cloud-sync.js"></script>
+<script src="travel-core.js?v=28"></script>
+<script src="travel.js?v=28"></script>
+<script src="subscription-core.js?v=28"></script>
+<script src="subscriptions.js?v=28"></script>
+<script src="sync-core.js?v=28"></script>
+<script src="cloud-sync.js?v=28"></script>
 </body>
 </html>

@@ -25,13 +25,13 @@ function device(env, initial = {}, connected = true) {
   const data = new Map(Object.entries(initial));
   if (connected && !data.has('spendex_sync_config_v1')) data.set('spendex_sync_config_v1', JSON.stringify({ url: 'https://sync.example', key }));
   const elements = new Map();
-  const requests = [], intervals = [];
+  const requests = [], intervals = [], listeners = {};
   const ctx = vm.createContext({
     console, crypto: webcrypto, URL, AbortSignal, Date, JSON, Math,
     navigator: { onLine: false },
     localStorage: { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)), removeItem: k => data.delete(k) },
     setTimeout: () => 1, clearTimeout() {}, setInterval: callback => intervals.push(callback),
-    addEventListener() {},
+    addEventListener(name, handler) { listeners[name] = handler; },
     document: { hidden: false, addEventListener() {}, getElementById(id) {
       if (!elements.has(id)) elements.set(id, { classList: { contains: () => false } });
       return elements.get(id);
@@ -43,7 +43,7 @@ function device(env, initial = {}, connected = true) {
   ctx.window = ctx;
   vm.runInContext(core, ctx); vm.runInContext(client, ctx);
   return {
-    ctx, data, requests, intervals,
+    ctx, data, requests, intervals, listeners,
     async sync() { ctx.navigator.onLine = true; await ctx.CloudSync.sync(); },
     write(k, v) { data.set(k, JSON.stringify(v)); ctx.CloudSync.changed(); },
     records: () => JSON.parse(data.get('expense_records') || '[]'),
@@ -141,6 +141,34 @@ test('changes made during upload remain pending and upload on next sync', async 
   };
   await a.sync(); assert.equal(a.records().length, 2);
   await a.sync(); const b = device(env); await b.sync(); assert.equal(b.records().length, 2);
+});
+
+test('shared ledger updates do not interrupt an in-flight sync', async () => {
+  const env = backend(), a = device(env), b = device(env);
+  a.write('expense_records', [record(1)]);
+  const original = a.ctx.fetch;
+  a.ctx.fetch = async (...args) => {
+    const response = await original(...args);
+    a.listeners.storage({ key: 'spendex_sync_entries_v1' });
+    return response;
+  };
+  await a.sync();
+  assert.match(a.ctx.document.getElementById('cloud-sync-button').title, /^已同步/);
+  await b.sync();
+  assert.deepEqual(b.records(), [record(1)]);
+});
+
+test('sync timeout reports failure and preserves pending local records', async () => {
+  const a = device(backend());
+  a.write('expense_records', [record(1)]);
+  const original = a.ctx.fetch;
+  a.ctx.fetch = async () => { throw new DOMException('Timed out', 'TimeoutError'); };
+  await a.sync();
+  assert.match(a.ctx.document.getElementById('cloud-sync-button').title, /云端响应超时/);
+  assert.deepEqual(a.records(), [record(1)]);
+  a.ctx.fetch = original;
+  await a.sync();
+  assert.match(a.ctx.document.getElementById('cloud-sync-button').title, /^已同步/);
 });
 
 test('subscription creation returns due bills immediately and both devices converge', async () => {
