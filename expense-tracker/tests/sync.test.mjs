@@ -27,7 +27,7 @@ function device(env, initial = {}, connected = true) {
   const elements = new Map();
   const requests = [], intervals = [], listeners = {};
   const ctx = vm.createContext({
-    console, crypto: webcrypto, URL, AbortSignal, Date, JSON, Math,
+    console, crypto: webcrypto, URL, AbortController, DOMException, Date, JSON, Math,
     navigator: { onLine: false },
     localStorage: { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)), removeItem: k => data.delete(k) },
     setTimeout: () => 1, clearTimeout() {}, setInterval: callback => intervals.push(callback),
@@ -162,13 +162,43 @@ test('sync timeout reports failure and preserves pending local records', async (
   const a = device(backend());
   a.write('expense_records', [record(1)]);
   const original = a.ctx.fetch;
-  a.ctx.fetch = async () => { throw new DOMException('Timed out', 'TimeoutError'); };
-  await a.sync();
-  assert.match(a.ctx.document.getElementById('cloud-sync-button').title, /云端响应超时/);
+  let expire, stalledSignal;
+  a.ctx.setTimeout = (callback, delay) => { if (delay === 20000) expire = callback; };
+  a.ctx.fetch = (url, { signal }) => {
+    stalledSignal = signal;
+    return new Promise(() => {});
+  };
+  const stalled = a.sync();
+  expire();
+  await stalled;
+  assert.equal(stalledSignal.aborted, true);
+  assert.match(a.ctx.document.getElementById('cloud-sync-button').title, /下载时云端响应超时/);
   assert.deepEqual(a.records(), [record(1)]);
   a.ctx.fetch = original;
   await a.sync();
   assert.match(a.ctx.document.getElementById('cloud-sync-button').title, /^已同步/);
+});
+
+test('a phone with 45 travel records downloads all 47 even when a local upload fails', async () => {
+  const env = backend(), phone = device(env), desktop = device(env);
+  const trip = { id: 100, name: '旅行', status: 'active', records: Array.from({ length: 47 }, (_, i) =>
+    ({ id: 101 + i, date: '2026-11-08', category: '餐饮', amount: 15 })) };
+  phone.write('travel_trips', [{ ...trip, records: trip.records.slice(0, 45) }]);
+  await phone.sync();
+  await desktop.sync();
+  desktop.write('travel_trips', [trip]);
+  await desktop.sync();
+  phone.write('expense_records', [record(1)]);
+  const original = phone.ctx.fetch;
+  phone.ctx.fetch = (url, options) => options.method === 'PUT' ? new Response('', { status: 503 }) : original(url, options);
+  await phone.sync();
+  assert.equal(phone.trips()[0].records.length, 47);
+  assert.deepEqual(phone.records(), [record(1)]);
+  assert.match(phone.ctx.document.getElementById('cloud-sync-button').title, /同步失败/);
+  phone.ctx.fetch = original;
+  await phone.sync();
+  await desktop.sync();
+  assert.deepEqual(desktop.records(), [record(1)]);
 });
 
 test('subscription creation returns due bills immediately and both devices converge', async () => {

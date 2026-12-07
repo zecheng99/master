@@ -1,4 +1,4 @@
-const VERSION = '28';
+const VERSION = '29';
 const CACHE_NAME = 'spendex-v' + VERSION;
 const BASE = new URL('./', self.location.href).pathname;
 const ASSETS = [BASE, ...['index.html', 'manifest.json', 'owl.png', 'icon-192.png', 'apple-touch-icon.png', 'data-backup.png'].map(path => BASE + path),

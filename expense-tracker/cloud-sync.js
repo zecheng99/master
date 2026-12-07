@@ -3,6 +3,7 @@
   const { merge, flatten, materialize } = SpendexSyncCore;
   const DEFAULT_SYNC_URL = 'https://spendex-sync.zechengyu90.workers.dev';
   const STATE = 'spendex_sync_entries_v1', CONFIG = 'spendex_sync_config_v1';
+  const release = document.currentScript?.src ? new URL(document.currentScript.src).searchParams.get('v') : null;
   let timer, refreshTimer, running = false, rerun = false, generation = 0;
   let status = '未开启云同步';
   const read = (key, fallback) => JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback));
@@ -77,20 +78,34 @@
   async function sync() {
     const cfg = config(), runGeneration = generation;
     if (!cfg.url || !cfg.key) return;
-    if (running) { rerun = true; return; }
+    if (running) return;
     if (!navigator.onLine) { setStatus('离线，联网后自动同步'); return; }
     running = true;
     clearTimeout(timer);
-    setStatus('正在同步…');
+    let timeout, stage = '下载';
+    const controller = new AbortController();
     try {
-      const signal = AbortSignal.timeout(25000);
+      // Reject independently of fetch so a stalled request cannot leave the UI busy.
+      const deadline = new Promise((_, reject) => {
+        timeout = setTimeout(() => {
+          reject(new DOMException('Timed out', 'TimeoutError'));
+          controller.abort();
+        }, 20000);
+      });
+      const transfer = options => Promise.race([request(cfg.url, cfg.key, controller.signal, options), deadline]);
       capture();
       for (let attempt = 0; attempt < 5; attempt++) {
-        const remote = await request(cfg.url, cfg.key, signal);
+        stage = '下载';
+        setStatus('正在从云端下载…');
+        const remote = await transfer();
         if (runGeneration !== generation) return;
         let combined = merge(remote.entries, entries());
         if (JSON.stringify(combined) !== JSON.stringify(remote.entries)) {
-          const result = await request(cfg.url, cfg.key, signal, {
+          // Keep downloaded records visible even if uploading local changes fails.
+          apply(combined);
+          stage = '上传';
+          setStatus('正在上传本机修改…');
+          const result = await transfer({
             method: 'PUT', body: JSON.stringify({ revision: remote.revision, entries: combined })
           });
           if (runGeneration !== generation) return;
@@ -107,13 +122,17 @@
       throw new Error('其他设备正在更新，稍后自动重试');
     } catch (error) {
       if (runGeneration === generation) {
-        const reason = error.name === 'TimeoutError' ? '云端响应超时，稍后自动重试' :
+        const reason = error.name === 'TimeoutError' ? stage + '时云端响应超时，稍后自动重试' :
           error instanceof TypeError ? '无法连接云端，稍后自动重试' : error.message;
         setStatus('同步失败：' + reason);
       }
     } finally {
+      clearTimeout(timeout);
       running = false;
-      if (rerun) { rerun = false; timer = setTimeout(sync, 1200); }
+      if (rerun || (runGeneration !== generation && config().key)) {
+        rerun = false;
+        timer = setTimeout(sync, 1200);
+      }
     }
   }
   function open() {
@@ -126,13 +145,14 @@
       <label for="sync-key">同步密钥</label><input id="sync-key" type="password" placeholder="部署时设置的密钥" autocomplete="off">
       <p>此处填写专用同步密钥，不是 Cloudflare 密码或 API Token。首次连接会合并已有记录；同一笔记录的冲突使用最后修改版本。</p>
       <p id="sync-status" role="status" aria-live="polite"></p>
+      ${release ? `<p class="sync-version">版本 ${esc(release)}</p>` : ''}
       <div class="modal-btns"><button class="modal-cancel" id="sync-close">关闭</button><button class="modal-confirm" id="sync-save">保存并同步</button></div>
       <button class="sync-disconnect" id="sync-disconnect">断开云同步</button>
     </div>`;
     document.body.appendChild(overlay);
     document.getElementById('sync-key').value = config().key || '';
     setStatus(status);
-    document.getElementById('sync-close').onclick = () => overlay.remove();
+    document.getElementById('sync-close').onclick = () => { overlay.remove(); refreshViews(); };
     document.getElementById('sync-save').onclick = () => {
       try {
         const key = document.getElementById('sync-key').value.trim();

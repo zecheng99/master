@@ -475,10 +475,15 @@ function tripSummaryHTML(trip, active) {
       ${totals.complete ? '' : '<div class="label">尚有外币未填写汇率</div>'}
       <div class="currency-chips">${tripCurrencyChips(trip)}</div></div>
       <div class="trip-summary-meta">${active ? '进行中' : '已结束'} · ${getTripDateRange(trip)} · 共 ${trip.records.length} 笔</div>
-      ${byCat.size ? '<div class="cat-breakdown">' + [...byCat].map(([cat, records]) => {
+      ${byCat.size ? '<div class="cat-breakdown travel-breakdown">' + [...byCat].map(([cat, records]) => {
         const subtotal = Travel.totals({ ...trip, records }), info = TRAVEL_CATS.find(item => item.name === cat);
+        const currencies = Object.entries(subtotal.byCurrency);
         return `<button class="cat-breakdown-row${travelCategoryFilter === cat ? ' active' : ''}" aria-pressed="${travelCategoryFilter === cat}"
-          data-category="${esc(cat)}" onclick="setTravelCategoryFilter(this.dataset.category)"><span>${info?.icon || ''} ${esc(cat)}</span><span class="category-totals"><span class="amt">${subtotal.complete ? '¥' + subtotal.cny.toFixed(2) : '待折算'}</span><span class="record-meta">${Object.entries(subtotal.byCurrency).map(([code, amount]) => Travel.money(amount, code)).join(' · ')}</span></span></button>`;
+          data-category="${esc(cat)}" onclick="setTravelCategoryFilter(this.dataset.category)">
+          <span class="travel-category-name">${info ? `<span aria-hidden="true">${info.icon}</span> ` : ''}${esc(cat)}</span>
+          <span class="amt">${subtotal.complete ? '¥' + subtotal.cny.toFixed(2) : '待折算'}</span>
+          ${currencies.length > 1 || currencies.some(([code]) => code !== 'CNY') ?
+            `<span class="travel-category-currencies">${currencies.map(([code, amount]) => `<span>${Travel.money(amount, code)}</span>`).join('')}</span>` : ''}</button>`;
       }).join('') + '</div>' : ''}</div>`;
 }
 function renderTrip(trip) {

@@ -387,7 +387,6 @@ main {
 .travel-cat-grid .cat-btn:nth-last-child(-n+3) { border-bottom: none; }
 #travel-form-label, #travel-records-label { scroll-margin-top: calc(env(safe-area-inset-top) + 120px); }
 #travel-panel .filter-bar { flex-wrap: wrap; }
-#travel-panel button.cat-breakdown-row { font-family: inherit; color: inherit; text-align: left; }
 #travel-panel button.cat-filter-clear { border: 0; background: none; font-family: inherit; }
 .trip-list-item {
   display: flex; align-items: center; justify-content: space-between;
@@ -414,7 +413,21 @@ main {
 .travel-currency { max-width: 44%; min-width: 115px; font: inherit; font-size: 13px; padding: 8px 4px; color: var(--accent); background: var(--fill); border: 1px solid var(--sep); border-radius: 8px; }
 .travel-help { font-size: 12px; line-height: 1.5; color: var(--label2); padding: 10px 16px; }
 .trip-summary-meta { padding: 8px 16px; font-size: 12px; color: var(--label2); text-align: center; border-bottom: 1px solid var(--sep); }
-.category-totals { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; text-align: right; }
+.travel-breakdown { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 14px; }
+.travel-breakdown .cat-breakdown-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 12px;
+  width: 100%; padding: 10px 6px; background: none; border: 0; border-bottom: 1px solid var(--sep);
+  border-radius: 0; font-family: inherit; color: var(--label); text-align: left;
+}
+.travel-breakdown .cat-breakdown-row:last-child { border-bottom: 0; }
+.travel-breakdown .cat-breakdown-row.active { background: rgba(255,149,0,.14); }
+.travel-category-name { overflow-wrap: anywhere; }
+.travel-breakdown .amt { text-align: right; white-space: nowrap; }
+.travel-category-currencies {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 10px;
+  color: var(--label2); font-size: 12px;
+}
+.travel-category-currencies span { white-space: nowrap; }
 .rate-summary { padding: 14px 16px; font-size: 13px; }
 .rate-summary-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .rate-summary p { color: var(--label2); line-height: 1.7; }
@@ -456,6 +469,7 @@ main {
   font-size: 32px; font-weight: 700; color: var(--orange); margin-top: 4px;
 }
 .sync-box p { font-size: 13px; line-height: 1.6; color: var(--label2); margin: 12px 0; }
+.sync-box .sync-version { font-size: 11px; color: var(--label3); }
 .sync-box label { display: block; font-size: 13px; text-align: left; margin-top: 12px; }
 .sync-box input { width: 100%; margin-top: 6px; }
 .sync-box { max-height: 90dvh; overflow-y: auto; }
@@ -579,8 +593,8 @@ main {
 
 <div class="toast" id="toast">已记录</div>
 
-<script src="expense-csv.js?v=28"></script>
-<script src="amount-math.js?v=28"></script>
+<script src="expense-csv.js?v=29"></script>
+<script src="amount-math.js?v=29"></script>
 <script>
 const CATS = [
   {code:"A-衣", icon:"👔", subs:["衣物","护肤品","彩妆"]},
@@ -1136,11 +1150,11 @@ function init() {
 
 init();
 </script>
-<script src="travel-core.js?v=28"></script>
-<script src="travel.js?v=28"></script>
-<script src="subscription-core.js?v=28"></script>
-<script src="subscriptions.js?v=28"></script>
-<script src="sync-core.js?v=28"></script>
-<script src="cloud-sync.js?v=28"></script>
+<script src="travel-core.js?v=29"></script>
+<script src="travel.js?v=29"></script>
+<script src="subscription-core.js?v=29"></script>
+<script src="subscriptions.js?v=29"></script>
+<script src="sync-core.js?v=29"></script>
+<script src="cloud-sync.js?v=29"></script>
 </body>
 </html>

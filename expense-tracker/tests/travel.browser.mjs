@@ -198,6 +198,25 @@ try {
   assert.match(await page.locator('#travel-panel .record-item').innerText(), /出行 · 当地交通/);
   assert.equal(await page.locator('#travel-submit-btn').count(), 0);
   assert.deepEqual(await page.evaluate(() => getTrips().find(trip => trip.id === 7).records.map(record => record.id)), [8]);
+  await page.evaluate(() => {
+    const trips = getTrips(), trip = trips.find(item => item.id === 7);
+    trip.records.push(
+      { id: 9, date: '2026-01-02', category: '出行', amount: 3250, currency: 'CNY' },
+      { id: 10, date: '2026-01-02', category: '出行', amount: 19900, currency: 'JPY' },
+      { id: 11, date: '2026-01-03', category: '住宿', amount: 1691 }
+    );
+    trip.rates.JPY = .042;
+    saveTrips(trips); renderTravel();
+  });
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.equal(await page.locator('.travel-breakdown').evaluate(group => {
+      const rows = [...group.querySelectorAll('button')];
+      return rows.length === 2 && rows[0].offsetLeft === rows[1].offsetLeft &&
+        [...group.querySelectorAll('.travel-category-name, .travel-category-currencies > span')].every(item =>
+          item.getBoundingClientRect().height < 22 && item.scrollWidth <= item.clientWidth);
+    }), true, 'Category labels and currency amounts fit without being split at width ' + width);
+  }
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => showTripList());
