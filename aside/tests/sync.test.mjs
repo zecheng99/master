@@ -30,3 +30,25 @@ test('unauthenticated requests, disallowed origins and malformed payloads fail s
 });
 test('changing configuration ignores replies for the old connection',async()=>{const a=device(backend());a.write([entry('a')]);const original=a.ctx.fetch;a.ctx.fetch=async(...args)=>{const r=await original(...args);a.run('syncGeneration++;');return r;};await a.sync();assert.equal(a.store.has('aside-sync-at'),false);assert.equal(a.read().length,1);});
 test('new defaults do not restore a default tag deliberately removed in the cloud',async()=>{const env=backend(),a=device(env,{'aside-tags':JSON.stringify([defaults[1]])});await a.sync();const blank=device(env);await blank.sync();assert.deepEqual(blank.tags().map(t=>t.id),['other']);});
+test('saving closes the dialog after syncing records even with a missing original photo',async()=>{
+ const client=device(backend());
+ const statuses=[],notices=[];
+ let closes=0;
+ client.ctx.AsideImages.missingCount=()=>1;
+ client.ctx.showToast=message=>notices.push(message);
+ client.ctx.testPanel={setStatus:(text,tone)=>statuses.push({text,tone}),close:()=>{closes++;}};
+ client.run('syncUI = testPanel');
+ await client.sync();
+ assert.equal(closes,0);
+ const config={url:client.ctx.syncCfg().url,key};
+ await client.ctx.saveSyncCfg(config);
+ const pending='记录已同步 · 1 张图片待原设备补传';
+ assert.equal(closes,1);
+ assert.deepEqual(statuses.at(-1),{text:pending,tone:'partial'});
+ assert.equal(notices.at(-1),pending);
+
+ client.ctx.AsideImages.upload=async()=>{throw new Error('图片上传失败');};
+ await client.ctx.saveSyncCfg(config);
+ assert.equal(closes,1);
+ assert.equal(statuses.at(-1).tone,'error');
+});

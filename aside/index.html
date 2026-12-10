@@ -3202,6 +3202,7 @@ let syncSnap     = loadJSON(SYNC_SNAP_KEY, {}) || {};
 let syncing      = false;
 let syncAgain=false, syncGeneration=0, syncUI=null;
 let syncPhotosPending=false;
+let closeAfterSavingSync=false;
 let syncTimer    = null;
 let syncErr      = '';
 let syncRetry    = 0;      // 连续失败次数，即 SYNC_BACKOFF 的下标。成功或换个由头重来就清零
@@ -3282,7 +3283,7 @@ async function doSync(opts = {}) {
   const manual = !!opts.manual;
   if (!syncOn())        { if (manual) showToast('还没设置云同步'); return; }
   if (syncing)          { syncAgain=true;if (manual) showToast('正在同步…'); return; }
-  if (!navigator.onLine) { setSyncStateText('离线，联网后自动同步', 'offline'); return; }
+  if (!navigator.onLine) { closeAfterSavingSync=false; setSyncStateText('离线，联网后自动同步', 'offline'); return; }
   // 多选、灯箱开着的时候拉到新数据会整屏重绘，打断操作，等一会儿再说
   if (!manual && (document.body.classList.contains('select') || lbEntry)) { scheduleSync(8000); return; }
   // 换了个由头重来（手点、回前台、网络恢复），退避从头算，别接着上一轮的 60 秒
@@ -3373,11 +3374,22 @@ async function doSync(opts = {}) {
       setSyncStateText('正在同步剩余记录…','working');
       return;
     }
-    if(syncPhotosPending||AsideImages.missingCount?.()) { setSyncStateText(null,'partial'); return; }
+    const savedFromDialog=closeAfterSavingSync;
+    closeAfterSavingSync=false;
+    if(syncPhotosPending||AsideImages.missingCount?.()) {
+      const message=syncStateText();
+      setSyncStateText(message,'partial');
+      if(savedFromDialog) {
+        syncUI?.close();
+        showToast(message);
+      }
+      return;
+    }
     setSyncStateText(null,'success');
     if (manual) showToast(changed ? `已同步，更新 ${changed} 条` : '已是最新');
   } catch (err) {
     if(generation!==syncGeneration)return;
+    closeAfterSavingSync=false;
     syncErr = err.message || '同步失败';
     if (manual) showToast('同步失败：' + syncErr);
     /* 退避重试走 scheduleSync 而不是自己起 timer，为的是共用 syncTimer：期间用户
@@ -3416,6 +3428,7 @@ function openSyncSetup(){
   if(!syncUI){
     syncUI=CloudSyncUI.mount(document.body,{dialog:true,id:'aside-sync-modal',ids:{url:'aside-sync-url',key:'aside-sync-key',status:'aside-sync-status'},
       getConfig:()=>({url:syncCfg().url,key:syncCfg().token}),onSave:saveSyncCfg,onDisconnect:disableSync,
+      onClose:()=>{closeAfterSavingSync=false;},
       backup:{format:'JSON',accept:'.json,application/json',description:'完整备份包含记录、标签关键词和图片。导入按记录编号合并。',export:()=>exportJSON(),import:event=>importJSON(event)}
     });
     const section=document.createElement('section');section.id='aside-sync-markdown';section.className='cs-backup';
@@ -3429,11 +3442,13 @@ async function saveSyncCfg(value){
     syncGeneration++;localStorage.removeItem(SYNC_AT_KEY);localStorage.removeItem(SYNC_SNAP_KEY);localStorage.removeItem(SYNC_TAGH_KEY);syncSnap={};syncErr='';syncPhotosPending=false;
   }
   localStorage.setItem(SYNC_URL_KEY,config.url);localStorage.setItem(SYNC_TOKEN_KEY,config.key);syncRetry=0;
-  if(document.getElementById('settings-sheet').classList.contains('open'))renderSettings();await doSync({manual:true});
+  if(document.getElementById('settings-sheet').classList.contains('open'))renderSettings();
+  closeAfterSavingSync=true;
+  await doSync({manual:true});
 }
 function disableSync(){
   if(!confirm('停用后这台设备不再上传和下载。本机和云端已有数据会保留。'))return false;
-  syncGeneration++;syncAgain=false;clearTimeout(syncTimer);
+  syncGeneration++;syncAgain=false;closeAfterSavingSync=false;clearTimeout(syncTimer);
   for(const key of [SYNC_TOKEN_KEY,SYNC_AT_KEY,SYNC_SNAP_KEY,SYNC_TAGH_KEY])localStorage.removeItem(key);
   syncSnap={};syncErr='';syncPhotosPending=false;if(document.getElementById('settings-sheet').classList.contains('open'))renderSettings();setSyncStateText('已断开，本机和云端数据均保留');
 }
