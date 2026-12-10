@@ -52,8 +52,8 @@ try {
     await dialog.waitFor({ state: 'detached' });
     assert.equal(await syncButton.evaluate(button => button === document.activeElement), true);
     await syncButton.click();
-    assert.equal(await page.locator('#sync-url').count(), 0);
-    assert.equal(await page.locator('#sync-modal input').count(), 1);
+    assert.equal(await page.locator('#sync-url').isVisible(), false);
+    assert.equal(await page.locator('#sync-modal input:visible').count(), 1);
     await page.getByLabel('同步密钥', { exact: true }).fill('short');
     await page.locator('#sync-key').press('Enter');
     assert.match(await page.locator('#sync-status').innerText(), /至少 24 位/);

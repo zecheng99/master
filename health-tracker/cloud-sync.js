@@ -4,7 +4,7 @@
   const DEFAULT_URL='https://health-tracker-sync.zechengyu90.workers.dev';
   const STATE='health_sync_entries_v1',CONFIG='health_sync_config_v1';
   let ui=null;
-  let timer,running=false,rerun=false,generation=0,retries=0,status='未开启云同步';
+  let timer,running=false,rerun=false,generation=0,retries=0,status={message:'未开启云同步',tone:'idle'};
   const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}};
   const entries=()=>read(STATE,{});
   const config=()=>({...read(CONFIG,{}),url:read(CONFIG,{}).url||DEFAULT_URL});
@@ -23,8 +23,8 @@
     }
     persist(all);
   }
-  function setStatus(text) {
-    status=text;ui?.setStatus(text,text.startsWith('同步失败'));
+  function setStatus(text,tone='idle') {
+    status={message:text,tone};ui?.setStatus(text,tone);
     const el=document.getElementById('health-sync-status');if(el)el.textContent=text;
     const button=document.getElementById('health-sync-button');if(button){button.title=text;button.setAttribute('aria-label','云同步：'+text);}
   }
@@ -54,44 +54,50 @@
     const cfg=config(),version=generation;
     if(!cfg.key)return;
     if(running){rerun=true;return;}
-    if(!navigator.onLine){setStatus('离线，联网后自动同步');return;}
+    if(!navigator.onLine){setStatus('离线，联网后自动同步','offline');return;}
     // Keep the entry currently being edited on screen until the user finishes.
     if(document.querySelector('.modal-overlay.open:not(#health-sync-modal),.sheet.open,.picker-overlay.open,.action-overlay.open')) {clearTimeout(timer);timer=setTimeout(sync,2000);return;}
-    running=true;clearTimeout(timer);setStatus('正在同步…');
+    running=true;clearTimeout(timer);
     try {
       capture();
       for(let attempt=0;attempt<5;attempt++) {
+        setStatus('正在从云端下载…','working');
         const remote=await request(cfg);if(version!==generation)return;
         if(!remote||!remote.entries||!Number.isSafeInteger(remote.revision))throw new Error('同步服务返回格式有误');
         let combined=merge(remote.entries,entries());
         if(JSON.stringify(combined)!==JSON.stringify(remote.entries)) {
+          setStatus('正在上传本机修改…','working');
           const result=await request(cfg,{method:'PUT',body:JSON.stringify({revision:remote.revision,entries:combined})});
           if(version!==generation)return;if(!result)continue;if(result.entries)combined=merge(combined,result.entries);
         }
         capture();const latest=merge(combined,entries());
-        apply(latest);if(JSON.stringify(latest)!==JSON.stringify(combined))rerun=true;
-        retries=0;setStatus('已同步 · '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}));return;
+        apply(latest);retries=0;
+        if(JSON.stringify(latest)!==JSON.stringify(combined)) {
+          rerun=true;setStatus('有修改，等待同步');return;
+        }
+        setStatus('已同步 · '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),'success');return;
       }
       throw new Error('其他设备正在更新，稍后自动重试');
     } catch(error) {
-      if(version===generation){setStatus('同步失败：'+(error instanceof TypeError?'无法连接云端':error.message));if(!error.fatal&&retries<3){clearTimeout(timer);timer=setTimeout(sync,[3000,15000,60000][retries++]);}}
+      if(version===generation){setStatus('同步失败：'+(error instanceof TypeError?'无法连接云端':error.message),'error');if(!error.fatal&&retries<3){clearTimeout(timer);timer=setTimeout(sync,[3000,15000,60000][retries++]);}}
     } finally {running=false;if(rerun){rerun=false;clearTimeout(timer);timer=setTimeout(sync,600);}}
   }
   function ensureUI(){
     return ui??=CloudSyncUI.mount(document.body,{dialog:true,id:'health-sync-modal',ids:{url:'health-sync-url',key:'health-sync-key',reveal:'health-sync-show',status:'health-sync-status'},
-      description:'蛋白质记录、断食记录、目标和食材库保存在你自己的 Cloudflare。手机和电脑填写相同的同步密钥，即可同步记录，离线时照常使用。',
       getConfig:config,onSave:connect,onDisconnect:disconnect,
-      backup:{format:'JSON',accept:'.json,application/json',description:'导出包含摄入、断食、目标和食材库，不包含同步密钥。导入按记录合并，保留本机食材库。',export:()=>exportJSON(),import:event=>importJSON(event)}
+      backup:{format:'JSON',accept:'.json,application/json',description:'备份包含摄入、断食、目标和食材库。导入会合并记录，保留本机食材库。',export:()=>exportJSON(),import:event=>importJSON(event)}
     });
   }
-  function open(){ensureUI().open();ui.setStatus(status);}
+  function open(){ensureUI().open();ui.setStatus(status.message,status.tone);}
   function close(){ui?.close();}
   async function connect(next){
     try{
       const value=CloudSyncUI.validate(next||{url:document.getElementById('health-sync-url').value,key:document.getElementById('health-sync-key').value});
-      const old=config();if(old.key&&(old.key!==value.key||old.url!==value.url)&&!confirm('更换连接配置后会合并本地与云端记录，继续？'))return;
-      generation++;localStorage.setItem(CONFIG,JSON.stringify(value));retries=0;await sync();
-    }catch(error){setStatus(error.message);throw error;}
+      const old=config(), changed=old.key!==value.key||old.url!==value.url;
+      if(old.key&&changed&&!confirm('更换连接配置后会合并本地与云端记录，继续？'))return false;
+      if(changed)generation++;
+      localStorage.setItem(CONFIG,JSON.stringify(value));retries=0;await sync();
+    }catch(error){setStatus(error.message,'error');throw error;}
   }
   function disconnect(){generation++;rerun=false;clearTimeout(timer);localStorage.removeItem(CONFIG);const input=document.getElementById('health-sync-key');if(input)input.value='';setStatus('已断开，本机和云端记录均保留');}
   window.HealthCloud={changed,sync,open,close,connect,disconnect};

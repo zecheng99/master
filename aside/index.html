@@ -1012,7 +1012,7 @@
 
 <input type="file" id="pick-file" accept="image/*" multiple class="hidden" onchange="onPickFiles(event)">
 
-<script src="../shared/cloud-sync-ui.js"></script>
+<script src="../shared/cloud-sync-ui.js?v=2"></script>
 <script src="cloud-images.js"></script>
 <script>
 /* ═══════════════════ Constants & Utils ═══════════════════ */
@@ -1501,15 +1501,16 @@ function toggleImgs(id) {
 
 // innerHTML 里的 <img> 先不带 src，渲染完再异步从 IDB 灌进去
 function hydrateImages() {
-  document.querySelectorAll('#stream img[data-img]').forEach(async el => {
+  return Promise.all(Array.from(document.querySelectorAll('#stream img[data-img]'), async el => {
     let url=null;try{url=await imgURL(el.dataset.img);}catch{}
     if(!el.isConnected)return;
     if(url){el.src=url;el.hidden=false;}else{el.hidden=true;}
-    const holder=el.closest('.imgstack, .imgs');if(!holder)return;
+    const holder=el.closest('.imgstack, .imgs');if(!holder)return !!url;
     const missing=!holder.querySelector('img[src]');holder.classList.toggle('img-pending',missing);
     if(missing&&!holder.querySelector('.img-sync-placeholder')){const text=document.createElement('span');text.className='img-sync-placeholder';text.textContent='图片待同步 · 请在原设备联网补传';holder.appendChild(text);}
     if(!missing)holder.querySelector('.img-sync-placeholder')?.remove();
-  });
+    return !!url;
+  }));
 }
 
 /* 灯箱：整条记录的图都在里面，可以左右滑 */
@@ -2853,8 +2854,7 @@ function markdownBackupHTML(){
   } else {
     html += `<div class="row"><div class="row-info"><div class="row-sub">还没有记录</div></div></div>`;
   }
-  html += `</div>
-    <div class="form-hint" style="margin:8px 2px 0">.md 文件，可以直接丢进 Obsidian，或整份喂给 AI 分析。</div>`;
+  html += '</div>';
   return html.replaceAll('btn-primary','cs-primary').replaceAll('row row-btn','cs-secondary');
 }
 function renderSyncMarkdown(){const section=document.getElementById('aside-sync-markdown');if(section)section.innerHTML=markdownBackupHTML();}
@@ -3201,6 +3201,7 @@ const SYNC_TIMEOUT = 20000;  // 挂死的请求必须自己断，见 doSync 里�
 let syncSnap     = loadJSON(SYNC_SNAP_KEY, {}) || {};
 let syncing      = false;
 let syncAgain=false, syncGeneration=0, syncUI=null;
+let syncPhotosPending=false;
 let syncTimer    = null;
 let syncErr      = '';
 let syncRetry    = 0;      // 连续失败次数，即 SYNC_BACKOFF 的下标。成功或换个由头重来就清零
@@ -3281,7 +3282,7 @@ async function doSync(opts = {}) {
   const manual = !!opts.manual;
   if (!syncOn())        { if (manual) showToast('还没设置云同步'); return; }
   if (syncing)          { syncAgain=true;if (manual) showToast('正在同步…'); return; }
-  if (!navigator.onLine) { if (manual) showToast('当前没有网络'); return; }
+  if (!navigator.onLine) { setSyncStateText('离线，联网后自动同步', 'offline'); return; }
   // 多选、灯箱开着的时候拉到新数据会整屏重绘，打断操作，等一会儿再说
   if (!manual && (document.body.classList.contains('select') || lbEntry)) { scheduleSync(8000); return; }
   // 换了个由头重来（手点、回前台、网络恢复），退避从头算，别接着上一轮的 60 秒
@@ -3289,8 +3290,9 @@ async function doSync(opts = {}) {
 
   const generation=syncGeneration;
   syncing = true;
+  clearTimeout(syncTimer);
   syncLastAt = Date.now();
-  setSyncStateText('正在同步…');
+  setSyncStateText('正在同步…', 'working');
   try {
     const cfg = syncCfg();
     const since = Number(localStorage.getItem(SYNC_AT_KEY) || 0);
@@ -3363,10 +3365,17 @@ async function doSync(opts = {}) {
     }
     await AsideImages.upload(cfg);
     if(generation!==syncGeneration)return;
-    if(collectDirty().length || hashStr(JSON.stringify(tags))!==localStorage.getItem(SYNC_TAGH_KEY))syncAgain=true;
-    hydrateImages();setSyncStateText();
+    const photos=await hydrateImages();
+    if(generation!==syncGeneration)return;
+    syncPhotosPending=photos?.some(ready=>ready===false)??false;
+    if(out.truncated || collectDirty().length || hashStr(JSON.stringify(tags))!==localStorage.getItem(SYNC_TAGH_KEY)) {
+      syncAgain=true;
+      setSyncStateText('正在同步剩余记录…','working');
+      return;
+    }
+    if(syncPhotosPending||AsideImages.missingCount?.()) { setSyncStateText(null,'partial'); return; }
+    setSyncStateText(null,'success');
     if (manual) showToast(changed ? `已同步，更新 ${changed} 条` : '已是最新');
-    if (out.truncated) scheduleSync(600);   // 这批没拉完，接着拉下一批
   } catch (err) {
     if(generation!==syncGeneration)return;
     syncErr = err.message || '同步失败';
@@ -3382,10 +3391,9 @@ async function doSync(opts = {}) {
     } else {
       syncRetry = 0;
     }
-    setSyncStateText();
+    setSyncStateText(null,'error');
   } finally {
     syncing = false;
-    if(!syncErr&&AsideImages.missingCount?.())setSyncStateText();
     if(syncAgain){syncAgain=false;scheduleSync(600);}
   }
 }
@@ -3394,37 +3402,40 @@ function syncStateText() {
   if (!syncOn()) return '未开启 · 记录只存在这台设备上';
   if (syncErr) return '上次失败：' + syncErr;
   if(AsideImages.missingCount?.())return '记录已同步 · '+AsideImages.missingCount()+' 张图片待原设备补传';
+  if(syncPhotosPending)return '记录已同步 · 部分图片待同步';
   const at = Number(localStorage.getItem(SYNC_AT_KEY) || 0);
   if (!at) return '已设置 · 还没同步过';
   const d = new Date(at);
   const k = dateKey(d);
   return `上次同步 ${k === todayKey() ? '' : cnDate(k) + ' '}${nowTime(d)}`;
 }
-function setSyncStateText(msg){const text=msg||syncStateText();const el=document.getElementById('sync-state');if(el)el.textContent=text;syncUI?.setStatus(text,!!syncErr);}
+function setSyncStateText(msg,tone=syncErr?'error':syncOn()&&(syncPhotosPending||AsideImages.missingCount?.())?'partial':syncOn()&&localStorage.getItem(SYNC_AT_KEY)?'success':'idle'){
+  const text=msg||syncStateText();const el=document.getElementById('sync-state');if(el)el.textContent=text;syncUI?.setStatus(text,tone);
+}
 function openSyncSetup(){
   if(!syncUI){
     syncUI=CloudSyncUI.mount(document.body,{dialog:true,id:'aside-sync-modal',ids:{url:'aside-sync-url',key:'aside-sync-key',status:'aside-sync-status'},
-      description:'文字、标签和图片保存在你自己的 Cloudflare。手机和电脑填写相同的服务地址和密钥即可同步，离线时照常记录。',
       getConfig:()=>({url:syncCfg().url,key:syncCfg().token}),onSave:saveSyncCfg,onDisconnect:disableSync,
-      backup:{format:'JSON',accept:'.json,application/json',description:'完整备份包含记录、标签关键词和图片，不包含同步密钥。导入按记录编号合并。',export:()=>exportJSON(),import:event=>importJSON(event)}
+      backup:{format:'JSON',accept:'.json,application/json',description:'完整备份包含记录、标签关键词和图片。导入按记录编号合并。',export:()=>exportJSON(),import:event=>importJSON(event)}
     });
-    const section=document.createElement('section');section.id='aside-sync-markdown';section.className='cs-backup';const dialog=syncUI.element.querySelector('.cs-dialog');dialog.insertBefore(section,dialog.querySelector('.cs-note'));
+    const section=document.createElement('section');section.id='aside-sync-markdown';section.className='cs-backup';
+    syncUI.element.querySelector('.cs-backups').append(section);
   }
-  renderSyncMarkdown();syncUI.open();setSyncStateText();
+  renderSyncMarkdown();syncUI.open();if(syncing)setSyncStateText('正在同步…','working');else setSyncStateText();
 }
 async function saveSyncCfg(value){
   const config=CloudSyncUI.validate(value),old=syncCfg();
   if(old.url!==config.url||old.token!==config.key){
-    syncGeneration++;localStorage.removeItem(SYNC_AT_KEY);localStorage.removeItem(SYNC_SNAP_KEY);localStorage.removeItem(SYNC_TAGH_KEY);syncSnap={};syncErr='';
+    syncGeneration++;localStorage.removeItem(SYNC_AT_KEY);localStorage.removeItem(SYNC_SNAP_KEY);localStorage.removeItem(SYNC_TAGH_KEY);syncSnap={};syncErr='';syncPhotosPending=false;
   }
   localStorage.setItem(SYNC_URL_KEY,config.url);localStorage.setItem(SYNC_TOKEN_KEY,config.key);syncRetry=0;
   if(document.getElementById('settings-sheet').classList.contains('open'))renderSettings();await doSync({manual:true});
 }
 function disableSync(){
-  if(!confirm('停用后这台设备不再上传和下载。本机和云端已有数据会保留。'))return;
+  if(!confirm('停用后这台设备不再上传和下载。本机和云端已有数据会保留。'))return false;
   syncGeneration++;syncAgain=false;clearTimeout(syncTimer);
-  for(const key of [SYNC_URL_KEY,SYNC_TOKEN_KEY,SYNC_AT_KEY,SYNC_SNAP_KEY,SYNC_TAGH_KEY])localStorage.removeItem(key);
-  syncSnap={};syncErr='';if(document.getElementById('settings-sheet').classList.contains('open'))renderSettings();setSyncStateText('已断开，本机和云端数据均保留');
+  for(const key of [SYNC_TOKEN_KEY,SYNC_AT_KEY,SYNC_SNAP_KEY,SYNC_TAGH_KEY])localStorage.removeItem(key);
+  syncSnap={};syncErr='';syncPhotosPending=false;if(document.getElementById('settings-sheet').classList.contains('open'))renderSettings();setSyncStateText('已断开，本机和云端数据均保留');
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -3501,7 +3512,7 @@ window.addEventListener('resize', syncViewport);
 
 /* ═══════════════════ Init ═══════════════════ */
 
-AsideImages.configure({getConfig:syncCfg,getEntries:()=>entries,readImage,putImage,hash:hashStr,status:setSyncStateText,onMissing:()=>{if(!syncing&&!syncErr)setSyncStateText();}});
+AsideImages.configure({getConfig:syncCfg,getEntries:()=>entries,readImage,putImage,hash:hashStr,status:msg=>setSyncStateText(msg,'working'),onMissing:()=>{if(!syncing&&!syncErr)setSyncStateText();}});
 syncViewport();
 saveTags();
 renderAll();

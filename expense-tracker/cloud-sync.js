@@ -3,7 +3,7 @@
   const { merge, flatten, materialize } = SpendexSyncCore;
   const DEFAULT_SYNC_URL = 'https://spendex-sync.zechengyu90.workers.dev';
   const STATE = 'spendex_sync_entries_v1', CONFIG = 'spendex_sync_config_v1';
-  let timer, refreshTimer, closeAfterSync, running = false, rerun = false, generation = 0;
+  let timer, refreshTimer, ui, running = false, rerun = false, generation = 0;
   let status = { message: '未开启云同步', tone: 'idle' };
   const read = (key, fallback) => JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback));
   const entries = () => read(STATE, {});
@@ -32,13 +32,7 @@
   }
   function setStatus(message, tone = 'idle') {
     status = { message, tone };
-    const el = document.getElementById('sync-status');
-    if (el) {
-      el.textContent = message;
-      el.className = 'sync-status sync-status-' + tone;
-    }
-    const disconnect = document.getElementById('sync-disconnect');
-    if (disconnect) disconnect.hidden = !config().key;
+    ui?.setStatus(message, tone);
     document.getElementById('cloud-sync-button').title = message;
   }
   function changed() {
@@ -62,7 +56,7 @@
   }
   function refreshViews() {
     if (document.getElementById('history-panel').classList.contains('active')) renderHistory();
-    if (document.querySelector('.modal-overlay, .sync-dialog[open]')) return;
+    if (document.querySelector('.modal-overlay, .cs-dialog[open]')) return;
     const travel = document.getElementById('travel-panel');
     if (travel.classList.contains('active')) {
       // Preserve the current trip's unfinished form while updating synced totals.
@@ -84,7 +78,7 @@
     const cfg = config(), runGeneration = generation;
     if (!cfg.url || !cfg.key) return;
     if (running) return;
-    if (!navigator.onLine) { setStatus('离线，联网后自动同步'); return; }
+    if (!navigator.onLine) { setStatus('离线，联网后自动同步', 'offline'); return; }
     running = true;
     clearTimeout(timer);
     let timeout, stage = '下载';
@@ -126,13 +120,11 @@
           return;
         }
         setStatus('已同步 · ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }), 'success');
-        if (closeAfterSync?.generation === runGeneration) closeAfterSync.close();
         return;
       }
       throw new Error('其他设备正在更新，稍后自动重试');
     } catch (error) {
       if (runGeneration === generation) {
-        closeAfterSync = null;
         const reason = error.name === 'TimeoutError' ? stage + '时云端响应超时，稍后自动重试' :
           error instanceof TypeError ? '无法连接云端，稍后自动重试' : error.message;
         setStatus('同步失败：' + reason, 'error');
@@ -147,55 +139,26 @@
     }
   }
   function open() {
-    if (document.getElementById('sync-modal')) return;
-    const dialog = document.createElement('dialog');
-    dialog.className = 'sync-dialog'; dialog.id = 'sync-modal';
-    dialog.setAttribute('aria-labelledby', 'sync-title');
-    dialog.innerHTML = `<div class="sync-heading">
-      <span class="sync-icon" aria-hidden="true">☁︎</span>
-      <h3 id="sync-title">云同步</h3>
-      <button type="button" id="sync-close" class="sync-close" aria-label="关闭">×</button>
-    </div>
-    <form class="sync-form">
-      <label for="sync-key">同步密钥</label>
-      <input id="sync-key" type="password" autocomplete="off" aria-describedby="sync-hint">
-      <p class="sync-hint" id="sync-hint">多台设备使用同一个同步密钥。</p>
-      <p class="sync-status" id="sync-status" role="status"></p>
-      <button type="submit" class="sync-save" id="sync-save">保存并同步</button>
-    </form>
-    <button type="button" class="sync-disconnect" id="sync-disconnect" hidden>断开云同步</button>`;
-    document.body.appendChild(dialog);
-    const keyInput = dialog.querySelector('#sync-key');
-    const close = () => {
-      closeAfterSync = null;
-      dialog.close();
-      dialog.remove();
-      refreshViews();
-    };
-    keyInput.value = config().key || '';
-    keyInput.oninput = () => { closeAfterSync = null; };
-    setStatus(status.message, status.tone);
-    dialog.querySelector('#sync-close').onclick = close;
-    dialog.oncancel = event => { event.preventDefault(); close(); };
-    dialog.querySelector('form').onsubmit = event => {
-      event.preventDefault();
-      try {
-        const key = keyInput.value.trim();
-        if (key.length < 24 || !/^[\x21-\x7e]+$/.test(key)) throw new Error('同步密钥须为至少 24 位的英文、数字或符号');
-        const old = config();
-        if (old.key && old.key !== key && !confirm('更换同步密钥后将使用新密钥连接云端，继续？')) return;
-        if (old.key !== key) generation++;
-        localStorage.setItem(CONFIG, JSON.stringify({ url: old.url, key }));
-        closeAfterSync = { generation, close };
+    if (ui) return;
+    ui = CloudSyncUI.mount(document.body, {
+      dialog: true, id: 'sync-modal', ids: { url: 'sync-url', key: 'sync-key', status: 'sync-status',
+        close: 'sync-close', save: 'sync-save', disconnect: 'sync-disconnect' },
+      getConfig: config,
+      onSave(next) {
+        const old = config(), changed = old.key !== next.key || old.url !== next.url;
+        if (old.key && changed && !confirm('更换连接配置后会合并本地与云端记录，继续？')) return false;
+        if (changed) generation++;
+        localStorage.setItem(CONFIG, JSON.stringify(next));
         sync();
-      } catch (error) { setStatus(error.message, 'error'); }
-    };
-    dialog.querySelector('#sync-disconnect').onclick = () => {
-      generation++; rerun = false; closeAfterSync = null; clearTimeout(timer); localStorage.removeItem(CONFIG);
-      keyInput.value = '';
-      setStatus('已断开，本机和云端数据均保留');
-    };
-    dialog.showModal();
+      },
+      onDisconnect() {
+        generation++; rerun = false; clearTimeout(timer); localStorage.removeItem(CONFIG);
+        setStatus('已断开，本机和云端数据均保留');
+      },
+      onClose() { ui.destroy(); ui = null; refreshViews(); }
+    });
+    ui.open();
+    ui.setStatus(status.message, status.tone);
   }
   window.CloudSync = { changed, sync, open };
   const existed = localStorage.getItem(STATE) !== null;
@@ -209,9 +172,8 @@
       refreshTimer = setTimeout(refreshViews, 0);
     } else if (event.key === CONFIG) {
       generation++;
-      closeAfterSync = null;
       if (config().key) sync();
-      else setStatus('已断开，本机和云端数据均保留');
+      else setStatus('已断开，本机和云端数据均保留', 'partial');
     }
   });
   setInterval(() => { if (!document.hidden) sync(); }, 30000);

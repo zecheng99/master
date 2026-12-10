@@ -15,7 +15,12 @@ export async function requestRaw(path:string,method='GET',body?:unknown,config=g
 }
 export async function api<T=Record<string,unknown>>(path:string,method='GET',body?:unknown,config=getConfig()):Promise<T>{return (await requestRaw(path,method,body,config)).json() as Promise<T>;}
 async function tag(config=getConfig()){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(config.url+'|'+config.key));return Array.from(new Uint8Array(bytes)).map(n=>n.toString(16).padStart(2,'0')).join('');}
-export async function remember(state:State,config=getConfig()){try{localStorage.setItem(SNAPSHOT,JSON.stringify({tag:await tag(config),state}));}catch{/* Cloud records are already saved even if this device has no cache space. */}}
+export async function remember(state:State,config=getConfig()){
+ try{
+  const snapshotTag=await tag(config),current=getConfig();
+  if(current.url===config.url&&current.key===config.key)localStorage.setItem(SNAPSHOT,JSON.stringify({tag:snapshotTag,state}));
+ }catch{/* Cloud records are already saved even if this device has no cache space. */}
+}
 export async function loadCachedState():Promise<State|null>{try{const saved=JSON.parse(localStorage.getItem(SNAPSHOT)||'null');if(getConfig().key&&saved?.tag===await tag()&&Array.isArray(saved.state?.wishes)&&Array.isArray(saved.state?.entries))return saved.state as State;}catch{}return null;}
 export async function loadState(){try{const state=await api<State>('state');return {state,offline:false};}catch(e){if(e instanceof CloudError&&(e.status===401||e.status===403))throw e;const state=await loadCachedState();if(state)return {state,offline:true};throw e;}}
 let database:Promise<IDBDatabase>|undefined;

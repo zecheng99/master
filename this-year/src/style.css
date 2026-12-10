@@ -155,14 +155,8 @@ footer { text-align: center; margin-top: 0; font-size: 11px; color: var(--label3
 .toast, .error-toast { position: fixed; top: calc(env(safe-area-inset-top) + 84px); left: 50%; transform: translateX(-50%); z-index: 100; display: flex; align-items: center; justify-content: center; gap: 8px; width: max-content; max-width: calc(100% - 32px); padding: 12px 20px; color: #fff; background: var(--label); border-radius: 24px; font-size: 14px; line-height: 1.5; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
 .error-toast { background: #b42a2a; }
 .error-toast button { display: grid; place-items: center; width: 28px; height: 28px; color: #fff; flex-shrink: 0; }
-.help-copy { margin: 0 0 18px; color: var(--label2); font-size: 13px; line-height: 1.65; }
-.help-copy p { margin-bottom: 10px; }
-.help-copy h3 { color: var(--label); font-size: 14px; font-weight: 600; margin: 20px 0 10px; }
-.help-copy .key-note { color: var(--label3); font-size: 11px; }
-.connection-form > label { margin-bottom: 14px; }
-.connection-tools { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 10px; }
-.backup-tools { border-top: 1px solid var(--sep); margin-top: 22px; padding-top: 18px; }
-.backup-tools h3 { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.modal.sync-help-modal { width: min(360px, 100%); padding: 22px; }
+.backup-tools { border-top: 1px solid var(--sep); margin-top: 14px; }
 .backup-tools p { font-size: 12px; color: var(--label2); line-height: 1.6; }
 .backup-tools > div { display: flex; gap: 10px; margin: 14px 0 22px; flex-wrap: wrap; }
 .backup-tools .secondary { flex: 1; font-size: 13px; white-space: nowrap; }
