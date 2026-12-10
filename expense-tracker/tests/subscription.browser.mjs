@@ -9,6 +9,8 @@ const Sub = globalThis.SpendexSubscriptions;
 const KEY = 'test-only-subscription-sync-key-123456';
 const WORKER_URL = 'https://spendex-sync.zechengyu90.workers.dev';
 const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:8000/';
+const testTime = new Date('2026-12-10T02:00:00Z');
+const realNow = Date.now;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--disable-background-networking', '--no-first-run'] });
 function backend() {
   const db = new DatabaseSync(':memory:');
@@ -31,6 +33,7 @@ async function device(env, width) {
     await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
   });
   const page = await context.newPage();
+  await page.clock.setFixedTime(testTime);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('dialog', dialog => dialog.accept());
@@ -46,6 +49,7 @@ async function requestSync(page) {
   await synced(page);
 }
 try {
+  Date.now = () => testTime.getTime();
   for (const width of [320, 390, 1280]) {
     const env = backend();
     const a = await device(env, width), page = a.page;
@@ -109,19 +113,31 @@ try {
     assert.equal(await page.evaluate(() => getRecords().length), 1);
     await page.getByRole('button', { name: '恢复', exact: true }).click();
     await synced(page);
+    await page.waitForFunction(() => getRecords().length === 2);
+    assert.deepEqual(await page.evaluate(() => {
+      const charge = getRecords().find(item => item.pending);
+      return [charge.date, charge.amount];
+    }), ['2026-12-10', 20]);
+    await page.getByRole('button', { name: '明细', exact: true }).click();
+    assert.equal(await page.getByRole('button', { name: '确认扣款', exact: true }).count(), 1);
+    await page.getByRole('button', { name: '订阅', exact: true }).click();
+    await page.getByRole('button', { name: '暂停', exact: true }).click();
+    await synced(page);
+    await page.getByRole('button', { name: '恢复', exact: true }).click();
+    await synced(page);
+    assert.equal(await page.evaluate(() => getRecords().length), 2);
     await worker.scheduled({ scheduledTime: scheduledOn }, env);
     await requestSync(page);
-    assert.equal(await page.evaluate(() => getRecords().length), 2);
-    assert.equal(await page.evaluate(() => getRecords().find(item => item.pending).amount), 20);
+    assert.deepEqual(await page.evaluate(() => getRecords().map(item => item.date).sort()), ['2026-12-01', '2026-12-10', '2027-01-01']);
     await page.getByRole('button', { name: '取消订阅', exact: true }).click();
     await synced(page);
     await worker.scheduled({ scheduledTime: Date.parse(Sub.dueDate(Sub.nextMonth(nextPeriod), 1) + 'T00:00:00Z') }, env);
     await requestSync(page); await requestSync(b.page);
     assert.equal(await b.page.evaluate(() => getSubscriptions()[0].status), 'cancelled');
-    assert.equal(await b.page.evaluate(() => getRecords().length), 2);
+    assert.equal(await b.page.evaluate(() => getRecords().length), 3);
     assert.match(await page.locator('.subscription-overview').innerText(), /0.00/);
     assert.deepEqual(a.errors, []); assert.deepEqual(b.errors, []);
     await a.context.close(); await b.context.close();
   }
   console.log('Subscription browser checks passed: add/edit, scheduled generation, two-device sync, confirmation, price history, pause/resume/cancel, no duplicates, mobile/desktop layouts and amount styling.');
-} finally { await browser.close(); }
+} finally { Date.now = realNow; await browser.close(); }

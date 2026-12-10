@@ -47,11 +47,34 @@ test('changing price affects future bills; confirmed, edited and deleted bills r
   assert.equal(repeated.generated, 0);
 });
 
-test('paused and cancelled subscriptions skip bills; resume starts at the next applicable date', async () => {
+test('resume bills on the day of reactivation and skips the rest of the pause', async () => {
   for (const status of ['paused', 'cancelled']) assert.equal((await Sub.generate(entries(subscription({ status })), '2026-12-31')).generated, 0);
-  assert.equal(Sub.resumeMonth(subscription({ day: 15 }), '2026-05-16'), '2026-06');
-  assert.equal(Sub.resumeMonth(subscription({ day: 15 }), '2026-05-15'), '2026-05');
-  assert.equal(Sub.resumeMonth(subscription({ startMonth: '2027-01' }), '2026-05-15'), '2027-01');
+  const resumed = Sub.resume(subscription({ day: 15, status: 'paused' }), '2026-05-10');
+  const first = await Sub.generate(entries(resumed), '2026-05-10');
+  assert.deepEqual(bills(first.entries).map(bill => [bill.date, bill.amount, bill.pending]), [['2026-05-10', 18, true]]);
+  assert.equal((await Sub.generate(first.entries, '2026-05-31')).changed, false);
+  const second = await Sub.generate(first.entries, '2026-06-15');
+  assert.deepEqual(bills(second.entries).map(bill => bill.date), ['2026-05-10', '2026-06-15']);
+  assert.equal(Sub.resume(subscription({ startMonth: '2027-01', nextMonth: undefined }), '2026-05-10').nextMonth, '2027-01');
+});
+
+test('resume preserves earlier charges and a scheduled bill already issued on the same day', async () => {
+  const original = await Sub.generate(entries(subscription({ day: 15, startMonth: '2026-05', nextMonth: '2026-05' })), '2026-05-15');
+  const key = 'subscription:123';
+  const { value } = original.entries[key];
+  const billKey = 'record:' + bills(original.entries)[0].id;
+  original.entries[key].value = Sub.resume(value, '2026-05-15');
+  const sameDay = await Sub.generate(original.entries, '2026-05-15');
+  assert.equal(sameDay.generated, 0);
+  sameDay.entries[billKey].value = { ...sameDay.entries[billKey].value, date: '2026-05-14', pending: false };
+  assert.equal((await Sub.generate(sameDay.entries, '2026-05-15')).generated, 0);
+  sameDay.entries[key].value = Sub.resume({ ...value, amount: 20 }, '2026-05-16');
+  const nextDay = await Sub.generate(sameDay.entries, '2026-05-16');
+  assert.deepEqual(bills(nextDay.entries).map(bill => [bill.date, bill.amount, bill.pending]),
+    [['2026-05-14', 18, false], ['2026-05-16', 20, true]]);
+  const resumeKey = 'record:' + bills(nextDay.entries)[1].id;
+  nextDay.entries[resumeKey].value = null;
+  assert.equal((await Sub.generate(nextDay.entries, '2026-05-16')).changed, false);
 });
 
 test('legacy clients cannot erase subscription settings with unknown-entry tombstones', () => {

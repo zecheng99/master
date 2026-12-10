@@ -11,11 +11,13 @@
     const lastDay = new Date(Date.UTC(year, number, 0)).getUTCDate();
     return month + '-' + String(Math.min(day, lastDay)).padStart(2, '0');
   }
-  function resumeMonth(subscription, date = today()) {
-    const month = date.slice(0, 7);
-    if (subscription.startMonth > month) return subscription.startMonth;
-    return dueDate(month, subscription.day) < date ? nextMonth(month) : month;
+  function resume(subscription, date = today()) {
+    const followingMonth = nextMonth(date.slice(0, 7));
+    const previous = subscription.nextMonth || subscription.startMonth;
+    return { ...subscription, status: 'active', resumedOn: date, nextMonth: previous > followingMonth ? previous : followingMonth };
   }
+  const validDate = date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    validMonth(date.slice(0, 7)) && Number(date.slice(8)) >= 1 && date === dueDate(date.slice(0, 7), Number(date.slice(8)));
   function valid(subscription) {
     return !!subscription && Number.isSafeInteger(subscription.id) && subscription.id > 0 &&
       typeof subscription.name === 'string' && subscription.name.trim().length > 0 && subscription.name.length <= 80 &&
@@ -24,10 +26,12 @@
       Number.isInteger(subscription.day) && subscription.day >= 1 && subscription.day <= 31 &&
       validMonth(subscription.startMonth) &&
       (subscription.nextMonth === undefined || validMonth(subscription.nextMonth) && subscription.nextMonth >= subscription.startMonth) &&
+      (subscription.resumedOn === undefined || validDate(subscription.resumedOn)) &&
       ['active', 'paused', 'cancelled'].includes(subscription.status) &&
       (subscription.note === undefined || typeof subscription.note === 'string' && subscription.note.length <= 500);
   }
-  const validState = value => !!value && Number.isSafeInteger(value.id) && value.id > 0 && validMonth(value.nextMonth);
+  const validState = value => !!value && Number.isSafeInteger(value.id) && value.id > 0 && validMonth(value.nextMonth) &&
+    (value.resumedOn === undefined || validDate(value.resumedOn));
   function billingMonth(subscription, state) {
     const start = subscription.nextMonth || subscription.startMonth;
     return validState(state) && state.nextMonth > start ? state.nextMonth : start;
@@ -40,8 +44,8 @@
     }
     return String(clock).padStart(16, '0') + '-' + crypto.randomUUID();
   }
-  async function chargeId(id, month) {
-    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('spendex-subscription:' + id + ':' + month)));
+  async function chargeId(id, period) {
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('spendex-subscription:' + id + ':' + period)));
     // Reserved numeric range keeps old event handlers and exports compatible.
     let number = 0;
     for (const byte of hash.slice(0, 6)) number = number * 256 + byte;
@@ -51,31 +55,50 @@
     const result = { ...entries };
     let version, changed = false, generated = 0;
     const write = (key, value) => { version ||= stamp([entries], now); result[key] = { value, stamp: version }; changed = true; };
-    for (const [key, entry] of Object.entries(entries)) {
-      if (!key.startsWith('subscription:') || !valid(entry.value) || entry.value.status !== 'active') continue;
-      const subscription = entry.value;
-      const stateKey = 'subscription-state:' + subscription.id;
-      let month = billingMonth(subscription, entries[stateKey]?.value);
-      const initial = month;
-      // Catch up in bounded batches if the account has been unused for a long time.
-      while (generated < 120 && dueDate(month, subscription.day) <= date) {
-        const id = await chargeId(subscription.id, month), recordKey = 'record:' + id;
-        if (!(recordKey in result)) {
-          const chargedOn = dueDate(month, subscription.day);
-          write(recordKey, { id, date: chargedOn, dateStr: chargedOn, type: '支出',
-            largeCat: subscription.largeCat, smallCat: subscription.smallCat, amount: subscription.amount,
-            note: subscription.name + ' · 订阅扣费' + (subscription.note ? ' · ' + subscription.note : ''),
-            ignored: false, pending: true, subscriptionId: subscription.id, subscriptionMonth: month });
-          generated++;
-        } else if (result[recordKey].value?.subscriptionId !== undefined && result[recordKey].value.subscriptionId !== subscription.id) {
+    function issueCharge(subscription, id, chargedOn) {
+      const key = 'record:' + id;
+      if (key in result) {
+        // A tombstone counts as an issued charge.
+        if (result[key].value?.subscriptionId !== undefined && result[key].value.subscriptionId !== subscription.id) {
           throw new Error('Subscription charge ID collision');
         }
-        // A tombstone counts as an issued charge: a deleted bill must not reappear.
+        return;
+      }
+      write(key, { id, date: chargedOn, dateStr: chargedOn, type: '支出',
+        largeCat: subscription.largeCat, smallCat: subscription.smallCat, amount: subscription.amount,
+        note: subscription.name + ' · 订阅扣费' + (subscription.note ? ' · ' + subscription.note : ''),
+        ignored: false, pending: true, subscriptionId: subscription.id, subscriptionMonth: chargedOn.slice(0, 7) });
+      generated++;
+    }
+    for (const [key, entry] of Object.entries(entries)) {
+      if (!key.startsWith('subscription:') || !valid(entry.value)) continue;
+      if (generated >= 120) break;
+      const subscription = entry.value;
+      const stateKey = 'subscription-state:' + subscription.id;
+      const state = entries[stateKey]?.value;
+      const resumedOn = subscription.resumedOn;
+      let settledResume = state?.resumedOn;
+      if (resumedOn && resumedOn <= date && (!settledResume || settledResume < resumedOn)) {
+        const resumeMonth = resumedOn.slice(0, 7);
+        const regular = result['record:' + await chargeId(subscription.id, resumeMonth)];
+        // The scheduled bill already covers this payment if it was issued that day.
+        if (!regular || (regular.value?.date ?? dueDate(resumeMonth, subscription.day)) !== resumedOn) {
+          issueCharge(subscription, await chargeId(subscription.id, resumedOn), resumedOn);
+        }
+        settledResume = resumedOn;
+      }
+      let month = billingMonth(subscription, state);
+      const initial = month;
+      // Catch up in bounded batches if the account has been unused for a long time.
+      while (subscription.status === 'active' && generated < 120 && dueDate(month, subscription.day) <= date) {
+        issueCharge(subscription, await chargeId(subscription.id, month), dueDate(month, subscription.day));
         month = nextMonth(month);
       }
       // Keep server progress separate, so a newer cursor never overwrites a
       // person's concurrent price edit, pause or cancellation.
-      if (month !== initial) write(stateKey, { id: subscription.id, nextMonth: month });
+      if (month !== initial || settledResume !== state?.resumedOn) {
+        write(stateKey, { id: subscription.id, nextMonth: month, ...(settledResume ? { resumedOn: settledResume } : {}) });
+      }
     }
     return { entries: result, changed, generated };
   }
@@ -95,5 +118,5 @@
     }
     return { entries: result, changed: result !== incoming };
   }
-  root.SpendexSubscriptions = { validMonth, today, nextMonth, dueDate, resumeMonth, valid, validState, billingMonth, stamp, chargeId, generate, preserveSettings };
+  root.SpendexSubscriptions = { validMonth, today, nextMonth, dueDate, resume, valid, validState, billingMonth, stamp, chargeId, generate, preserveSettings };
 })(globalThis);

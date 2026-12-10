@@ -36,7 +36,7 @@ function renderSubscriptions() {
       const due = Subscription.dueDate(subscriptionBillingMonth(item), item.day);
       return `<div class="card subscription-card"><div class="subscription-heading"><h2>${esc(item.name)}</h2><span>¥${item.amount.toFixed(2)} / 月</span></div>
         <p>每月 ${item.day} 日 · ${esc(item.largeCat)} / ${esc(item.smallCat)}</p>
-        <p>${status === 'active' ? (due <= Subscription.today() ? '等待云端生成：' : '下次记账：') + due : status === 'paused' ? '暂停期间不生成新账单，恢复后从下一次扣费日继续。' : '已停止生成新账单，历史账单保留。'}</p>
+        <p>${status === 'active' ? (due <= Subscription.today() ? '等待云端生成：' : '下次记账：') + due : status === 'paused' ? '恢复当天生成待确认账单，次月起按原扣费日继续。' : '已停止生成新账单，历史账单保留。'}</p>
         ${pending ? `<p class="subscription-pending">${pending} 笔待确认，请在明细中核对</p>` : ''}
         ${item.note ? `<p>${esc(item.note)}</p>` : ''}
         ${status !== 'cancelled' ? `<div class="subscription-actions"><button onclick="subscriptionForm(${item.id})">修改</button>
@@ -100,15 +100,11 @@ function saveSubscriptionForm(id) {
   window.CloudSync?.sync();
 }
 function changeSubscriptionStatus(id, status) {
-  const items = getSubscriptions(), item = items.find(item => item.id === id);
+  const items = getSubscriptions(), index = items.findIndex(item => item.id === id), item = items[index];
   if (!item || item.status === 'cancelled') return;
   if (status === 'cancelled' && !confirm('取消「' + item.name + '」？之后不再生成新账单，已生成的账单仍保留。')) return;
   if (status === 'active' && item.status !== 'paused') return;
-  if (status === 'active') {
-    const next = Subscription.resumeMonth(item);
-    item.nextMonth = item.nextMonth && item.nextMonth > next ? item.nextMonth : next;
-  }
-  item.status = status;
+  items[index] = status === 'active' ? Subscription.resume(item) : { ...item, status };
   saveSubscriptions(items); renderSubscriptions(); window.CloudSync?.sync();
 }
 function confirmSubscriptionCharge(id) {
