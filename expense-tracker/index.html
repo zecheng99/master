@@ -469,7 +469,7 @@ main {
     <h1>Spendex</h1>
     <p id="today-label"></p>
   </div>
-  <button id="cloud-sync-button" onclick="CloudSync.open()">☁ 云同步</button>
+  <button id="cloud-sync-button" class="cs-trigger" onclick="CloudSync.open()">云同步</button>
 </header>
 
 <div class="tab-bar">
@@ -578,8 +578,8 @@ main {
 
 <div class="toast" id="toast">已记录</div>
 
-<script src="expense-csv.js?v=34"></script>
-<script src="amount-math.js?v=34"></script>
+<script src="expense-csv.js?v=36"></script>
+<script src="amount-math.js?v=36"></script>
 <script>
 const CATS = [
   {code:"A-衣", icon:"👔", subs:["衣物","护肤品","彩妆"]},
@@ -1135,12 +1135,12 @@ function init() {
 
 init();
 </script>
-<script src="travel-core.js?v=34"></script>
-<script src="travel.js?v=34"></script>
-<script src="subscription-core.js?v=34"></script>
-<script src="subscriptions.js?v=34"></script>
-<script src="../shared/cloud-sync-ui.js?v=2"></script>
-<script src="sync-core.js?v=34"></script>
-<script src="cloud-sync.js?v=34"></script>
+<script src="travel-core.js?v=36"></script>
+<script src="travel.js?v=36"></script>
+<script src="subscription-core.js?v=36"></script>
+<script src="subscriptions.js?v=36"></script>
+<script src="../shared/cloud-sync-ui.js?v=4"></script>
+<script src="sync-core.js?v=36"></script>
+<script src="cloud-sync.js?v=36"></script>
 </body>
 </html>

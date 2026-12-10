@@ -1,9 +1,9 @@
-const VERSION = '34';
+const VERSION = '36';
 const CACHE_NAME = 'spendex-v' + VERSION;
 const BASE = new URL('./', self.location.href).pathname;
 const ASSETS = [BASE, ...['index.html', 'manifest.json', 'owl.png', 'icon-192.png', 'apple-touch-icon.png', 'data-backup.png'].map(path => BASE + path),
   ...['expense-csv.js', 'amount-math.js', 'travel-core.js', 'travel.js', 'subscription-core.js', 'subscriptions.js', 'sync-core.js', 'cloud-sync.js']
-    .map(path => BASE + path + '?v=' + VERSION), new URL('../shared/cloud-sync-ui.js', self.location.href).pathname + '?v=2'];
+    .map(path => BASE + path + '?v=' + VERSION), new URL('../shared/cloud-sync-ui.js', self.location.href).pathname + '?v=4'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE_NAME)

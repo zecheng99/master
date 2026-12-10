@@ -1,7 +1,7 @@
 const PREFIX='profast-';
-const CACHE_NAME=PREFIX+'v13';
+const CACHE_NAME=PREFIX+'v15';
 const BASE=new URL('./',self.location.href).pathname;
-const ASSETS=[BASE,...['index.html','manifest.json','icon-192.png','icon-512.png','sync-core.js','cloud-sync.js'].map(path=>BASE+path),new URL('../shared/cloud-sync-ui.js', self.location.href).pathname + '?v=2'];
+const ASSETS=[BASE,...['index.html','manifest.json','icon-192.png','icon-512.png','sync-core.js','cloud-sync.js'].map(path=>BASE+path),new URL('../shared/cloud-sync-ui.js', self.location.href).pathname + '?v=4'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE_NAME).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith(PREFIX)&&k!==CACHE_NAME).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
 self.addEventListener('fetch',e=>{

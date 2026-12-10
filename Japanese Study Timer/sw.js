@@ -1,7 +1,7 @@
 const PREFIX = 'jp-study-';
-const CACHE = PREFIX + 'v11';
+const CACHE = PREFIX + 'v13';
 const BASE = new URL('./', self.location.href).pathname;
-const ASSETS = [BASE, ...['index.html', 'manifest.json', 'apple-touch-icon.png', 'Icon%201024.png'].map(path => BASE + path), new URL('../shared/cloud-sync-ui.js', self.location.href).pathname + '?v=2'];
+const ASSETS = [BASE, ...['index.html', 'manifest.json', 'apple-touch-icon.png', 'Icon%201024.png'].map(path => BASE + path), new URL('../shared/cloud-sync-ui.js', self.location.href).pathname + '?v=4'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

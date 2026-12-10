@@ -1,6 +1,9 @@
 /* Shared presentation only. Each app owns its credentials, data and sync protocol. */
 (function (root) {
-  const cloud = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 16.6A4.5 4.5 0 0 0 18 8a6 6 0 0 0-11.5-1A5 5 0 0 0 6 17h12"/></svg>';
+  const cloud = '<span class="cs-cloud-icon" aria-hidden="true"></span>';
+  const cloudIconCredit = { url: 'https://www.flaticon.com/free-icon/cloud_17981948', text: 'Cloud icon by meaicon · Flaticon' };
+  // Alpha mask from Flaticon 17981948, resized for offline use.
+  const cloudMask = 'iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAQAAABIkb+zAAAEcElEQVR42u2aTWgcZRjHf+/7bmpTSTyIa2tDVVJLS8XUVCwEW0RQRPDj4ElFUITaUy96EQ8KitpLweJFsOBBoXdBkAoqKlGwYIKS2FZapGlYWoo0tmFn5n08zMzuZr9mN5ndmYH3/152d3Z2//95nnm+3gEHBwcHBwcHBwcHBweHbKBS+hWFin5NAEGQYgjQaCy2zRED2MHLUBs4UxNEr7cwwTZuZ5SAFSpcYimibpC28jIXYCLyD/EEh9jLNkzD0f+4yK98w7dUAA2DFdG/2wCMcZhfIm8XhAAfDx8fW/vsCp9xoOZQOYEBFIc5F5H08AkaSAuCJcDDj96dYm/kcjlACXiAHxAEn2AN7dZlI3vc4C109nZQGOAVVhC8RPL1FVriNNuzlaAoAe82UOp9WTyEC0xlKaEEfIjgNfl7r8tDuMJ0gwSFxmDQURocOP03EarrpB/bbZlJoESphbLBrEeG6jnqP8nX+Ov7kxp8SvzODDcAuJO7GEO4ToXLtcQ3gOyt0dzBMraPG7ebI33CJO8wy7+1T68zz6c8zebB5AwDfB79+cZXgLDa8K7xoixylM1pSzDAw7WIntby1iS/MPGFUuZ5LF0JBvhqHaGze1jtZJ3Qym+kJ0ED96d89ZNcLED4IIp8qYTPY6n5f6/2qaZlBYWixEJ06w1Tgofw6MYlaGAKO0QHaoxVi4yik/KOTjx6AFXrvIbZc/js4jVskg2Sa/R9mbVNwlFuIehug+4CLLAztdlF/wImOYh059hdgKAoZyQgnGk81bbwawqTnRKYxgNuzbADUezHxwdKHYY3HW6RcKZjge0cYRzJxAYKuA0PoYKH9BpS4+b7IMf5jWsZhNDWtcj7TPZWqYZfeIYfc0A7Tmk2Krk/YjxJggHKnKqdGuTi+teLvAUe6XbfGmAf5xH8VGvPNMuLKi91kmCA/VwdcuHWb1dtEV5s50gaxQRLuaYfF9seM80ZTGHQfJd7+vFs42/G15Z5Bni9EPTjwcCx2I3ifZVxFij3VNxlD0FYZTf/oLE62oR4ga1JZVOOtsUsW3g1vNwaCICXh7WnlVql+ny4yaLRCPcynZf5fY8CFHu4D0FrNDDNpqTGIWcIMDwI6PCq74ZCuVDIdme9odlKEVGuCxgppICRuoCbhRRwsy5gqZACLsURFf4oSA5eO4z4E5BQwBlWIilFiUGaFc6EAiyaZX4e9DMNqQ9cfmI5roU0cLJQaQwUJ0PmcTU6why7ClLOWRR/MUW1nn4N8Fyh+oFnm9tKA3yJUM09/SrCF61dsUIzxlzureAhzDHWbt9AAzs4m2srVBHOsqNT1jLABLPRw0v5a+YDhFkmuk3nDDDKiVxN5sI95JDHCUab6asWR7LAId7m8YakIZlF+3qfeJr3+L7GsOtJocIZjjPf8FBAVmuVeT5mJvIQ1W4G386VwmdGFPdwN2U2ZZKnhSoVLnIh4qL722w06eyUp4JS59tWJfqgyrRKkmE+xuzg4ODg4ODg4ODg4ODQD/4HxS65SYNxmNQAAAAASUVORK5CYII=';
   const styles = `
 .cs-ui, .cs-ui * { box-sizing: border-box; }
 .cs-ui {
@@ -24,7 +27,16 @@
 .cs-head { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
 .cs-head .cs-title { flex: 1; margin: 0; color: #1d1d1f; font-size: 20px; font-weight: 700; }
 .cs-icon, .cs-ui .cs-close { display: grid; place-items: center; min-width: 44px; height: 44px; }
-.cs-icon { border-radius: 12px; background: #eef0ff; color: var(--cs-accent); font-size: 24px; line-height: 1; }
+.cs-icon { border-radius: 12px; background: #eef0ff; color: var(--cs-accent); }
+.cs-cloud-icon {
+  --cs-cloud-mask: url("data:image/png;base64,${cloudMask}");
+  display: inline-block; flex: 0 0 auto; width: 16px; height: 16px;
+  background-color: var(--cs-accent, #3d52d5);
+  -webkit-mask: var(--cs-cloud-mask) center / contain no-repeat;
+  mask: var(--cs-cloud-mask) center / contain no-repeat;
+}
+.cs-icon .cs-cloud-icon { width: 24px; height: 24px; }
+.cs-ui .cs-icon-credit { display: block; margin-top: 10px; text-align: center; font-size: 11px; color: var(--cs-muted); }
 .cs-ui .cs-close { border: 0; border-radius: 50%; background: var(--cs-bg); color: var(--cs-muted); font-size: 24px; line-height: 1; }
 .cs-form label { display: block; font-size: 13px; font-weight: 600; }
 .cs-form input {
@@ -96,7 +108,7 @@
     if (options.dialog) {
       wrapper.hidden = true;
       panel.setAttribute('aria-labelledby', ids.key + '-title');
-      panel.innerHTML = '<div class="cs-head"><span class="cs-icon" aria-hidden="true">☁︎</span><h2 class="cs-title">云同步</h2><button class="cs-close" type="button" aria-label="关闭">×</button></div>';
+      panel.innerHTML = `<div class="cs-head"><span class="cs-icon">${cloud}</span><h2 class="cs-title">云同步</h2><button class="cs-close" type="button" aria-label="关闭">×</button></div>`;
       panel.querySelector('h2').id = ids.key + '-title';
     }
     const form = document.createElement('form');
@@ -251,6 +263,13 @@
       panel.append(disconnect);
     }
     if (options.dialog) {
+      const credit = document.createElement('a');
+      credit.className = 'cs-icon-credit';
+      credit.href = cloudIconCredit.url;
+      credit.textContent = cloudIconCredit.text;
+      credit.target = '_blank';
+      credit.rel = 'noopener noreferrer';
+      panel.append(credit);
       closeButton.onclick = close;
       panel.oncancel = event => { event.preventDefault(); close(); };
     }
@@ -267,7 +286,7 @@
     };
   }
 
-  root.CloudSyncUI = { mount, validate, cloudIcon: cloud };
+  root.CloudSyncUI = { mount, validate, cloudIcon: cloud, cloudIconCredit };
   if (typeof document !== 'undefined') {
     installStyles();
     document.querySelectorAll('.cs-trigger').forEach(button => { button.innerHTML = cloud + '云同步'; });

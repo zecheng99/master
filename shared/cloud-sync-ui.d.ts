@@ -21,5 +21,10 @@ export type SyncPanelOptions = {
   backup?: { format: string; accept: string; description: string; export(): void; import(event: Event): void };
 };
 declare global {
-  var CloudSyncUI: { mount(host: HTMLElement, options: SyncPanelOptions): SyncPanel; validate(config: SyncConfig): SyncConfig; cloudIcon: string };
+  var CloudSyncUI: {
+    mount(host: HTMLElement, options: SyncPanelOptions): SyncPanel;
+    validate(config: SyncConfig): SyncConfig;
+    cloudIcon: string;
+    cloudIconCredit: { url: string; text: string };
+  };
 }
