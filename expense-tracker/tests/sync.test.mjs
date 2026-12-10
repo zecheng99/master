@@ -32,7 +32,7 @@ function device(env, initial = {}, connected = true) {
     localStorage: { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)), removeItem: k => data.delete(k) },
     setTimeout: () => 1, clearTimeout() {}, setInterval: callback => intervals.push(callback),
     addEventListener(name, handler) { listeners[name] = handler; },
-    document: { hidden: false, addEventListener() {}, getElementById(id) {
+    document: { hidden: false, addEventListener() {}, querySelector: () => null, getElementById(id) {
       if (!elements.has(id)) elements.set(id, { classList: { contains: () => false } });
       return elements.get(id);
     } },

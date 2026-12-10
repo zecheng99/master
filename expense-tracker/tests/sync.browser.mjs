@@ -43,11 +43,19 @@ try {
     const { context, page, calls, errors } = await setup({ width, beforeUpload: () => upload.promise });
     await page.clock.fastForward(65000);
     assert.equal(calls.length, 0, 'New device must remain offline from sync until a key is saved');
-    await page.getByRole('button', { name: '☁ 云同步', exact: true }).click();
+    const syncButton = page.getByRole('button', { name: '☁ 云同步', exact: true });
+    const dialog = page.getByRole('dialog', { name: '云同步' });
+    await syncButton.click();
+    await dialog.waitFor();
+    assert.equal(await page.getByRole('button', { name: '断开云同步' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await syncButton.evaluate(button => button === document.activeElement), true);
+    await syncButton.click();
     assert.equal(await page.locator('#sync-url').count(), 0);
     assert.equal(await page.locator('#sync-modal input').count(), 1);
-    await page.locator('#sync-key').fill('short');
-    await page.locator('#sync-save').click();
+    await page.getByLabel('同步密钥', { exact: true }).fill('short');
+    await page.locator('#sync-key').press('Enter');
     assert.match(await page.locator('#sync-status').innerText(), /至少 24 位/);
     assert.equal(calls.length, 0);
     await page.locator('#sync-key').fill('incorrect-sync-key-for-browser-checks');
@@ -74,6 +82,7 @@ try {
     await page.getByRole('button', { name: '☁ 云同步', exact: true }).click();
     assert.equal(await page.locator('#sync-key').inputValue(), KEY);
     await page.locator('#sync-disconnect').click();
+    assert.equal(await page.getByRole('button', { name: '断开云同步' }).count(), 0);
     const requestsAtDisconnect = calls.length;
     await page.evaluate(() => {
       saveRecords([{ id: 123, date: '2026-11-08', largeCat: 'B-食', smallCat: '饮食', amount: 10 }]);
