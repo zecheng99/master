@@ -140,6 +140,7 @@ test('changes made during upload remain pending and upload on next sync', async 
     return response;
   };
   await a.sync(); assert.equal(a.records().length, 2);
+  assert.equal(a.ctx.document.getElementById('cloud-sync-button').title, '有修改，等待同步');
   await a.sync(); const b = device(env); await b.sync(); assert.equal(b.records().length, 2);
 });
 

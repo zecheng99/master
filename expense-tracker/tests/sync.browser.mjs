@@ -10,14 +10,15 @@ const browser = await chromium.launch({
 });
 const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:8000/';
 
-async function setup({ url = DEFAULT_URL, saved = null, width = 390 } = {}) {
+async function setup({ url = DEFAULT_URL, saved = null, width = 390, beforeUpload } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 844 }, serviceWorkers: 'block' });
   const calls = [], errors = [];
   // Intercept the entire Worker host so tests cannot contact the live ledger.
   await context.route(new URL(url).origin + '/**', async route => {
     const request = route.request();
-    calls.push({ url: request.url(), authorization: request.headers().authorization });
+    calls.push({ url: request.url(), authorization: request.headers().authorization, method: request.method() });
     const allowed = request.headers().authorization === 'Bearer ' + KEY;
+    if (allowed && request.method() === 'PUT') await beforeUpload?.();
     await route.fulfill({
       status: allowed ? 200 : 401,
       headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': new URL(base).origin },
@@ -38,7 +39,8 @@ async function setup({ url = DEFAULT_URL, saved = null, width = 390 } = {}) {
 
 try {
   for (const width of [390, 1280]) {
-    const { context, page, calls, errors } = await setup({ width });
+    const upload = Promise.withResolvers();
+    const { context, page, calls, errors } = await setup({ width, beforeUpload: () => upload.promise });
     await page.clock.fastForward(65000);
     assert.equal(calls.length, 0, 'New device must remain offline from sync until a key is saved');
     await page.getByRole('button', { name: '☁ 云同步', exact: true }).click();
@@ -48,9 +50,19 @@ try {
     await page.locator('#sync-save').click();
     assert.match(await page.locator('#sync-status').innerText(), /至少 24 位/);
     assert.equal(calls.length, 0);
+    await page.locator('#sync-key').fill('incorrect-sync-key-for-browser-checks');
+    await page.locator('#sync-save').click();
+    await page.getByText('同步失败：同步密钥不正确', { exact: true }).waitFor();
+    await page.evaluate(() => saveRecords([{ id: 123, date: '2026-11-08', largeCat: 'B-食', smallCat: '饮食', amount: 10 }]));
+    page.once('dialog', dialog => dialog.accept());
     await page.locator('#sync-key').fill(KEY);
     await page.locator('#sync-save').click();
-    await page.waitForFunction(() => document.getElementById('sync-status').textContent.startsWith('已同步'));
+    await page.getByText('正在上传本机修改…', { exact: true }).waitFor();
+    assert.equal(await page.locator('#sync-modal').isVisible(), true);
+    upload.resolve();
+    await page.locator('#sync-modal').waitFor({ state: 'detached' });
+    assert.match(await page.locator('#cloud-sync-button').getAttribute('title'), /^已同步/);
+    assert.ok(calls.some(call => call.method === 'PUT'));
     assert.equal(calls[0].url, DEFAULT_URL + '/sync');
     const saved = await page.evaluate(name => JSON.parse(localStorage.getItem(name)), CONFIG);
     assert.deepEqual(saved, { url: DEFAULT_URL, key: KEY });
@@ -87,11 +99,12 @@ try {
   await page.getByRole('button', { name: '☁ 云同步', exact: true }).click();
   assert.equal(await page.locator('#sync-key').inputValue(), KEY);
   await page.locator('#sync-save').click();
-  await page.waitForFunction(() => document.getElementById('sync-status').textContent.startsWith('已同步'));
+  await page.locator('#sync-modal').waitFor({ state: 'detached' });
+  assert.match(await page.locator('#cloud-sync-button').getAttribute('title'), /^已同步/);
   assert.equal(await page.evaluate(name => JSON.parse(localStorage.getItem(name)).url, CONFIG), legacyURL);
   assert.deepEqual(errors, []);
   await context.close();
-  console.log('Sync browser checks passed: one-field setup, default endpoint, key validation, existing configs, disconnected reloads, and mobile/desktop layouts.');
+  console.log('Sync browser checks passed: key validation, failure feedback, close after successful upload, default endpoint, existing configs, disconnected reloads, and mobile/desktop layouts.');
 } finally {
   await browser.close();
 }

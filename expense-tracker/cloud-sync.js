@@ -3,8 +3,7 @@
   const { merge, flatten, materialize } = SpendexSyncCore;
   const DEFAULT_SYNC_URL = 'https://spendex-sync.zechengyu90.workers.dev';
   const STATE = 'spendex_sync_entries_v1', CONFIG = 'spendex_sync_config_v1';
-  const release = document.currentScript?.src ? new URL(document.currentScript.src).searchParams.get('v') : null;
-  let timer, refreshTimer, running = false, rerun = false, generation = 0;
+  let timer, refreshTimer, closeAfterSync, running = false, rerun = false, generation = 0;
   let status = '未开启云同步';
   const read = (key, fallback) => JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback));
   const entries = () => read(STATE, {});
@@ -115,13 +114,19 @@
         const latest = entries();
         const merged = merge(combined, latest);
         apply(merged);
-        if (JSON.stringify(merged) !== JSON.stringify(combined)) rerun = true;
+        if (JSON.stringify(merged) !== JSON.stringify(combined)) {
+          rerun = true;
+          setStatus('有修改，等待同步');
+          return;
+        }
         setStatus('已同步 · ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }));
+        if (closeAfterSync?.generation === runGeneration) closeAfterSync.close();
         return;
       }
       throw new Error('其他设备正在更新，稍后自动重试');
     } catch (error) {
       if (runGeneration === generation) {
+        closeAfterSync = null;
         const reason = error.name === 'TimeoutError' ? stage + '时云端响应超时，稍后自动重试' :
           error instanceof TypeError ? '无法连接云端，稍后自动重试' : error.message;
         setStatus('同步失败：' + reason);
@@ -140,33 +145,35 @@
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay'; overlay.id = 'sync-modal';
     overlay.innerHTML = `<div class="modal-box sync-box">
-      <h3>Cloudflare 云同步</h3>
-      <p>云端地址已配置。电脑和手机填写相同的同步密钥即可连接。账单、旅行、订阅和每周预算会自动同步，离线也能记账。</p>
-      <label for="sync-key">同步密钥</label><input id="sync-key" type="password" placeholder="部署时设置的密钥" autocomplete="off">
-      <p>此处填写专用同步密钥，不是 Cloudflare 密码或 API Token。首次连接会合并已有记录；同一笔记录的冲突使用最后修改版本。</p>
+      <h3>云同步</h3>
+      <label for="sync-key">同步密钥</label><input id="sync-key" type="password" autocomplete="off">
+      <p>多台设备使用同一个同步密钥。</p>
       <p id="sync-status" role="status" aria-live="polite"></p>
-      ${release ? `<p class="sync-version">版本 ${esc(release)}</p>` : ''}
       <div class="modal-btns"><button class="modal-cancel" id="sync-close">关闭</button><button class="modal-confirm" id="sync-save">保存并同步</button></div>
       <button class="sync-disconnect" id="sync-disconnect">断开云同步</button>
     </div>`;
     document.body.appendChild(overlay);
-    document.getElementById('sync-key').value = config().key || '';
+    const keyInput = document.getElementById('sync-key');
+    const close = () => { closeAfterSync = null; overlay.remove(); refreshViews(); };
+    keyInput.value = config().key || '';
+    keyInput.oninput = () => { closeAfterSync = null; };
     setStatus(status);
-    document.getElementById('sync-close').onclick = () => { overlay.remove(); refreshViews(); };
+    document.getElementById('sync-close').onclick = close;
     document.getElementById('sync-save').onclick = () => {
       try {
-        const key = document.getElementById('sync-key').value.trim();
+        const key = keyInput.value.trim();
         if (key.length < 24 || !/^[\x21-\x7e]+$/.test(key)) throw new Error('同步密钥须为至少 24 位的英文、数字或符号');
         const old = config();
         if (old.key && old.key !== key && !confirm('更换同步密钥后将使用新密钥连接云端，继续？')) return;
         if (old.key !== key) generation++;
         localStorage.setItem(CONFIG, JSON.stringify({ url: old.url, key }));
+        closeAfterSync = { generation, close };
         sync();
       } catch (error) { setStatus(error.message); }
     };
     document.getElementById('sync-disconnect').onclick = () => {
-      generation++; rerun = false; clearTimeout(timer); localStorage.removeItem(CONFIG);
-      document.getElementById('sync-key').value = '';
+      generation++; rerun = false; closeAfterSync = null; clearTimeout(timer); localStorage.removeItem(CONFIG);
+      keyInput.value = '';
       setStatus('已断开，本机和云端数据均保留');
     };
   }
@@ -182,6 +189,7 @@
       refreshTimer = setTimeout(refreshViews, 0);
     } else if (event.key === CONFIG) {
       generation++;
+      closeAfterSync = null;
       if (config().key) sync();
       else setStatus('已断开，本机和云端数据均保留');
     }
